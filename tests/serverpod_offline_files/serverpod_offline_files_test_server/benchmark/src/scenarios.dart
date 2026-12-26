@@ -29,6 +29,7 @@ final Map<String, Scenario> scenarios = {
   'read from a full store': _readFromFullStore,
   'open a full store': _openFullStore,
   'wake a full store': _wakeFullStore,
+  'evict a full store': _evictFullStore,
   'send many files, device only': (bench) async =>
       () async => bench.send(await bench.localDevice(), bench.load.storedFiles, bench.tiny),
   'receive many files, device only': _receiveLocally,
@@ -229,6 +230,16 @@ Future<Future<Sample> Function()> _wakeFullStore(Bench bench) async {
     }
   });
 }
+
+/// Everything at once, each time from a new device.
+Future<Future<Sample> Function()> _evictFullStore(Bench bench) async => () async {
+  final device = await bench.fullDevice();
+  final ids = device.files.localFiles;
+  return device.measured(() async {
+    final evicted = await device.files.evict(ids);
+    if (evicted.length != bench.load.storedFiles) throw StateError('Only ${evicted.length} are evicted');
+  });
+};
 
 Future<Future<Sample> Function()> _receiveLocally(Bench bench) async {
   final count = bench.load.storedFiles;

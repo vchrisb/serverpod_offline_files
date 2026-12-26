@@ -22,6 +22,7 @@ final Map<String, Map<String, int>> _calls = {
   'read from a full store': {},
   'open a full store': {'confirmed': 1},
   'wake a full store': {},
+  'evict a full store': {'confirmed': 1},
   'send many files, device only': _sent(_load.storedFiles),
   'receive many files, device only': _received(_load.storedFiles),
   'send small files': _sent(_load.smallFiles),

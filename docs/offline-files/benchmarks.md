@@ -58,6 +58,7 @@ Medians on an Apple M6 with 12 processors, macOS and Dart 3.14.4, in December 20
 | read from a full store | Reading 20 large files from the device | 22 ms |
 | open a full store | `open` | 9 ms |
 | wake a full store | 20 calls of `wake`, as after row sync | 105 ms |
+| evict a full store | `evict` for all 2000 files, from a new device each time | 193 ms |
 | send many files, device only | Scheduling and storing 2000 uploads, with a transport that answers at once | 259 ms |
 | receive many files, device only | The same for 2000 downloads | 184 ms |
 | send small files | 200 uploads until confirmed | 2.1 s |
@@ -72,6 +73,8 @@ Three more runs of the same code stayed within 13% of these.
 
 ## What they leave out
 
+* **Many clients.** One device is timed at a time, with up to three transfers at
+  once. This says nothing about a server under load
 * **The network.** There is no latency, so compare the number of calls for
   slow connections
 * **Real devices and storage.** The bytes are in PostgreSQL, through Serverpod's
