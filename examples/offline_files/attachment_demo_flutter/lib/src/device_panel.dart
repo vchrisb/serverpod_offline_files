@@ -12,6 +12,9 @@ import 'package:serverpod_offline_files_client/serverpod_offline_files_client.da
 /// What the server takes by default. A larger file would wait forever.
 const maxFileSize = 10 * 1024 * 1024;
 
+/// How long a file can stay unopened before "Free up space" removes it from the device.
+const unopenedFor = Duration(days: int.fromEnvironment('UNOPENED_DAYS', defaultValue: 30));
+
 /// One device: its connection, what is still to be transferred, and its attachments.
 class const DevicePanel({super.key, required final AttachmentDevice device}) extends StatelessWidget {
   @override
@@ -43,6 +46,11 @@ class const DevicePanel({super.key, required final AttachmentDevice device}) ext
                   onPressed: () => unawaited(_run(context, _addFile)),
                   icon: const Icon(Icons.attach_file),
                   label: const Text('Add file'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: device.isConnected ? () => unawaited(_run(context, () => _freeUpSpace(context))) : null,
+                  icon: const Icon(Icons.cleaning_services_outlined),
+                  label: const Text('Free up space'),
                 ),
               ],
             ),
@@ -79,6 +87,20 @@ class const DevicePanel({super.key, required final AttachmentDevice device}) ext
       'Sample ${now.hour}:${'${now.minute}'.padLeft(2, '0')}.png',
       await sampleImage(),
       contentType: 'image/png',
+    );
+  }
+
+  Future<void> _freeUpSpace(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final count = await device.freeUpSpace(unopenedFor: unopenedFor);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (count) {
+          0 => 'There is nothing to remove from this device',
+          1 => 'Removed 1 file from this device',
+          _ => 'Removed $count files from this device',
+        }),
+      ),
     );
   }
 
@@ -145,7 +167,7 @@ class const _AttachmentTile({super.key, required final AttachmentDevice device, 
   }
 
   Future<void> _open(BuildContext context, {required bool isImage}) async {
-    final bytes = await device.read(attachment);
+    final bytes = await device.view(attachment);
     if (!context.mounted) return;
     await showDialog<void>(
       context: context,

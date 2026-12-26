@@ -65,13 +65,15 @@ void main() {
   late Directory directory;
   late UuidValue account;
 
-  Future<AttachmentDevice> open(String name, {bool downloadsAll = true}) => AttachmentDevice.open(
-    name: name,
-    account: account,
-    server: Uri.parse('http://localhost:${server.port}/'),
-    directory: Directory('${directory.path}/$name'),
-    downloadsAll: downloadsAll,
-  );
+  Future<AttachmentDevice> open(String name, {bool downloadsAll = true, DateTime Function() now = DateTime.now}) =>
+      AttachmentDevice.open(
+        name: name,
+        account: account,
+        server: Uri.parse('http://localhost:${server.port}/'),
+        directory: Directory('${directory.path}/$name'),
+        downloadsAll: downloadsAll,
+        now: now,
+      );
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('attachment_demo_devices_');
@@ -138,6 +140,56 @@ void main() {
     await _until(tablet, () => tablet.attachments.isEmpty, 'has deleted it');
   });
 
+  test('freeing up space removes files of deleted attachments, but only once the server has them', () async {
+    final phone = await open('phone');
+    addTearDown(phone.close);
+    phone.isOnline = false;
+    await phone.add('kept.bin', Uint8List(3), contentType: 'application/octet-stream');
+    await phone.add('deleted.bin', Uint8List(4), contentType: 'application/octet-stream');
+    await _until(phone, () => phone.attachments.length == 2, 'has the attachments');
+    final deleted = phone.attachments.singleWhere((attachment) => attachment.name == 'deleted.bin');
+    await phone.remove(deleted);
+    await _until(phone, () => phone.attachments.length == 1, 'has deleted it');
+    expect(await phone.freeUpSpace(unopenedFor: Duration.zero), 0, reason: 'they are the only copies');
+    expect(phone.isOnDevice(deleted), isTrue);
+
+    phone.isOnline = true;
+    await _until(phone, () => phone.isConnected && phone.status.isDone, 'has uploaded them');
+    expect(await phone.freeUpSpace(unopenedFor: const Duration(days: 30)), 1);
+    expect(phone.isOnDevice(deleted), isFalse);
+    expect(phone.isOnDevice(phone.attachments.single), isTrue);
+  });
+
+  test('freeing up space removes files not opened for a while, also after a restart', () async {
+    const month = Duration(days: 30);
+    final start = DateTime.utc(2027);
+    var now = start;
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    var phone = await open('phone', now: () => now);
+    for (final name in ['opened.bin', 'thumbnail.bin']) {
+      await phone.add(name, bytes, contentType: 'application/octet-stream');
+    }
+    await _until(phone, () => phone.attachments.length == 2 && phone.status.isDone, 'has uploaded them');
+    Attachment named(String name) => phone.attachments.singleWhere((attachment) => attachment.name == name);
+
+    now = start.add(const Duration(days: 20));
+    await phone.view(named('opened.bin'));
+    await phone.read(named('thumbnail.bin'));
+    expect(await phone.freeUpSpace(unopenedFor: month), 0);
+    await phone.close();
+
+    now = start.add(const Duration(days: 31));
+    phone = await open('phone', now: () => now);
+    addTearDown(phone.close);
+    await _until(phone, () => phone.isConnected && phone.attachments.length == 2, 'is back');
+    expect(await phone.freeUpSpace(unopenedFor: month), 1);
+    expect(phone.isOnDevice(named('opened.bin')), isTrue);
+    expect(phone.isOnDevice(named('thumbnail.bin')), isFalse);
+
+    expect(await phone.view(named('thumbnail.bin')), bytes, reason: 'it is downloaded again');
+    expect(await phone.freeUpSpace(unopenedFor: month), 0, reason: 'it was just opened');
+  });
+
   testWidgets('the panel shows where an attachment is, and opens it', (tester) async {
     late AttachmentDevice phone;
     await tester.runAsync(() async {
@@ -172,6 +224,15 @@ void main() {
       await tester.pump();
     }
     expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Free up space'));
+    for (var i = 0; i < 50 && find.byType(SnackBar).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.text('There is nothing to remove from this device'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(phone.close);

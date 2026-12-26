@@ -39,12 +39,20 @@ app's package.
 * **Delete.** The attachment disappears from both devices. Its bytes stay, as a
   device that is offline may still refer to them. The server marks them as
   unreferenced at night.
+* **Free up space.** Removes files from one device: those of deleted attachments,
+  and those not opened there for 30 days. A file never opened counts from when it
+  arrived. Files that the server does not have stay, so this needs a connection.
+  An attachment whose file was removed is "On the server" again until you click it.
+  To try it without waiting, give the app `--dart-define=UNOPENED_DAYS=0`.
 
 ## Read it
 
 * [`attachment_device.dart`](attachment_demo_flutter/lib/src/attachment_device.dart)
   is the whole integration in the app: opening, adding a file along with its
-  reference, reading, synchronizing and closing
+  reference, reading, freeing up space, synchronizing and closing
+* [`last_opened.dart`](attachment_demo_flutter/lib/src/last_opened.dart) keeps when
+  each file was opened on the device. That is up to the app, as the module cannot
+  tell opening a file from reading it for a thumbnail
 * [`server.dart`](attachment_demo_server/lib/server.dart) and
   [`files.dart`](attachment_demo_server/lib/src/files.dart) are that of the server:
   the configuration, the references and the nightly maintenance

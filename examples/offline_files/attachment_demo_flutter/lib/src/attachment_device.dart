@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:attachment_demo/src/last_opened.dart';
 import 'package:attachment_demo/src/switchable_transport.dart';
 import 'package:attachment_demo_client/attachment_demo_client.dart';
 import 'package:flutter/foundation.dart';
@@ -16,7 +17,9 @@ class AttachmentDevice._(
   final Client _client,
   final OfflineSyncDatabaseSession _session,
   final OfflineFiles _files,
-  final SwitchableTransport _transport, {
+  final SwitchableTransport _transport,
+  final LastOpened _lastOpened,
+  final DateTime Function() _now, {
 
   /// Whether it downloads every file, or only those that are opened.
   required final bool downloadsAll,
@@ -36,13 +39,14 @@ class AttachmentDevice._(
   final List<StreamSubscription<void>> _subscriptions = [];
   late final Future<void> _syncing;
 
-  /// Opens what [directory] has of the [account], also without a connection.
+  /// Opens what [directory] has of the [account], also without a connection. [now] is for tests.
   static Future<AttachmentDevice> open({
     required String name,
     required UuidValue account,
     required Uri server,
     required Directory directory,
     bool downloadsAll = true,
+    DateTime Function() now = DateTime.now,
   }) async {
     await directory.create(recursive: true);
     final client = Client('$server')..authKeyProvider = _DemoKey(account);
@@ -52,6 +56,7 @@ class AttachmentDevice._(
       persistentUserId: account,
     );
     final transport = SwitchableTransport(client);
+    final lastOpened = await LastOpened.load(File(path.join(directory.path, 'last_opened.json')));
     final files = await client.offlineFiles.open(
       session,
       userId: account,
@@ -59,7 +64,17 @@ class AttachmentDevice._(
       eagerDownloads: downloadsAll,
       transport: transport,
     );
-    return AttachmentDevice._(name, account, client, session, files, transport, downloadsAll: downloadsAll).._start();
+    return AttachmentDevice._(
+      name,
+      account,
+      client,
+      session,
+      files,
+      transport,
+      lastOpened,
+      now,
+      downloadsAll: downloadsAll,
+    ).._start();
   }
 
   /// The newest first.
@@ -116,8 +131,33 @@ class AttachmentDevice._(
     return bytes;
   }
 
+  /// Like [read], for the user to look at. Notes the time for [freeUpSpace], which a thumbnail must not.
+  Future<Uint8List> view(Attachment attachment) async {
+    final bytes = await read(attachment);
+    if (!_isClosed) _lastOpened.opened(attachment.fileId, _now());
+    return bytes;
+  }
+
+  /// Removes files from this device that no attachment refers to any more, and those the user has not opened for
+  /// [unopenedFor]. Returns how many. Needs a connection, as the module first asks whether the server has them.
+  /// Opening an attachment downloads its file again.
+  Future<int> freeUpSpace({required Duration unopenedFor}) async {
+    final now = _now();
+    final attachments = await Attachment.db.find(_session, where: (t) => t.spaceEquals(_files.space));
+    final used = {for (final attachment in attachments) attachment.fileId};
+    final localFiles = _files.localFiles;
+    _lastOpened.update(localFiles, now);
+    final evicted = await _files.evict({
+      ...localFiles.difference(used),
+      ..._lastOpened.notOpenedSince(now.subtract(unopenedFor)),
+    });
+    if (!_isClosed) _lastOpened.update(_files.localFiles, now);
+    _notify();
+    return evicted.length;
+  }
+
   /// Removes the attachment from all devices. Its bytes stay, as another device may still refer to
-  /// them; the server marks them as unreferenced.
+  /// them: on a device until [freeUpSpace], and on the server, which marks them as unreferenced.
   Future<void> remove(Attachment attachment) => Attachment.db.deleteRow(_session, attachment);
 
   /// Nothing of the device is used any more once this has returned.
@@ -151,7 +191,13 @@ class AttachmentDevice._(
           _notify();
         }),
       )
-      ..add(_files.statusChanges.listen((_) => _notify()));
+      ..add(
+        _files.statusChanges.listen((_) {
+          if (!_isClosed) _lastOpened.update(_files.localFiles, _now());
+          _notify();
+        }),
+      );
+    _lastOpened.update(_files.localFiles, _now());
     _syncing = _synchronize();
   }
 
