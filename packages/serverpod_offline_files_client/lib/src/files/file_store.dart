@@ -22,6 +22,9 @@ class FileStore {
   final Set<UuidValue> _pending = {};
   var _parts = 0;
 
+  /// The last change of a marker. They wait for each other, as several callers can note the same.
+  Future<void> _marking = Future.value();
+
   /// Hold a transaction on a separate, empty SQLite file for the store's lifetime.
   /// Dart file locks alone allow multiple owners across isolates on Unix.
   static Future<FileStore> open(Directory directory) async {
@@ -116,7 +119,8 @@ class FileStore {
   }
 
   /// Notes that the row of [id] is committed, but the server has not confirmed the file.
-  Future<void> markPending(UuidValue id) async {
+  Future<void> markPending(UuidValue id) => _mark(() async {
+    if (_pending.contains(id)) return;
     if (_added.contains(id)) {
       await _file(id, '.added').rename(_file(id, '.pending').path);
       _added.remove(id);
@@ -124,17 +128,17 @@ class FileStore {
       await _file(id, '.pending').create();
     }
     _pending.add(id);
-  }
+  });
 
   /// Notes that the server has the file of [id].
-  Future<void> markConfirmed(UuidValue id) async {
+  Future<void> markConfirmed(UuidValue id) => _mark(() async {
     if (!_pending.contains(id)) return;
     await _file(id, '.pending').delete();
     _pending.remove(id);
-  }
+  });
 
   /// Removes a file whose row was never committed.
-  Future<void> discard(UuidValue id) async {
+  Future<void> discard(UuidValue id) => _mark(() async {
     if (!_added.contains(id)) return;
     for (final extension in ['', '.added']) {
       final file = _file(id, extension);
@@ -142,6 +146,12 @@ class FileStore {
     }
     _stored.remove(id);
     _added.remove(id);
+  });
+
+  Future<void> _mark(Future<void> Function() change) {
+    final result = _marking.then((_) => change());
+    _marking = result.then((_) {}, onError: (_) {});
+    return result;
   }
 
   File _file(UuidValue id, [String extension = '']) => File(path.join(_directory.path, '${id.uuid}$extension'));
