@@ -1252,7 +1252,32 @@ void main() {
       expect(await server().call(unreferencedOf, account), {attachment.fileId});
     });
 
-    test('a file is not confirmed if its upload is removed meanwhile', () async {
+    test('the space cannot be deleted while a request works in it', () async {
+      final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+      tablet.transport.isOffline = true;
+      final id = (await tablet.add(randomBytes())).id!;
+      await tablet.device.sync();
+      var isDone = false;
+      final deletion = server().call(deleteMeanwhile, (account, maintains: false)).whenComplete(() => isDone = true);
+      while (!isDone) {
+        await transport.createUpload(id);
+      }
+      expect(await deletion, isTrue);
+      expect(await server().call(reservationsOf, account), [id]);
+    });
+
+    test('more requests at once than there are connections all succeed', () async {
+      final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+      tablet.transport.isOffline = true;
+      final id = (await tablet.add(randomBytes())).id!;
+      await tablet.device.sync();
+      final uploads = [for (var i = 0; i < 50; i++) transport.createUpload(id)];
+      for (final upload in await Future.wait(uploads).timeout(const Duration(seconds: 15))) {
+        expect(upload.description, isNotNull);
+      }
+    });
+
+    test('the space cannot be deleted while the maintenance works in it', () async {
       final transport = ServerpodOfflineFilesTransport(tablet.device.client);
       tablet.transport.isOffline = true;
       final bytes = randomBytes();
@@ -1260,9 +1285,27 @@ void main() {
       await tablet.device.sync();
       await transport.upload((await transport.createUpload(id)).description!, bytes);
       await server().call(expireReservations, account);
-      await server().call(maintainInterrupted, (account, id, deletesSpace: false));
-      expect(await server().call(objectsOf, account), isEmpty);
+      expect(await server().call(deleteMeanwhile, (account, maintains: true)), isTrue);
+      expect(await server().call(objectsOf, account), [id]);
+      await server().call(deleteSpace, account);
+      expect(await server().call(hasSpace, account), isFalse);
     });
+
+    for (final deletesSpace in [false, true]) {
+      test('a file is not confirmed if its ${deletesSpace ? 'space' : 'upload'} is removed meanwhile', () async {
+        final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+        tablet.transport.isOffline = true;
+        final bytes = randomBytes();
+        final id = (await tablet.add(bytes)).id!;
+        await tablet.device.sync();
+        await transport.upload((await transport.createUpload(id)).description!, bytes);
+        await server().call(expireReservations, account);
+        await server().call(maintainInterrupted, (account, id, deletesSpace: deletesSpace));
+        expect(await server().call(objectsOf, account), isEmpty);
+        expect(await server().call(hasSpace, account), !deletesSpace);
+        if (deletesSpace) expect(await server().call(deleteFiles, account), isTrue);
+      });
+    }
 
     test('an upload that was not confirmed is settled', () async {
       final transport = ServerpodOfflineFilesTransport(tablet.device.client);

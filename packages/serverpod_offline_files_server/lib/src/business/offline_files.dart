@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:serverpod_offline_files_server/src/business/offline_files_config.dart';
+import 'package:serverpod_offline_files_server/src/business/offline_files_space.dart';
 import 'package:serverpod_offline_files_server/src/generated/protocol.dart';
 import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart';
 
@@ -257,6 +258,8 @@ SELECT (
     try {
       return await _confirm(reservation);
     } on OfflineFilesException {
+      // Deleted while the bytes were checked: `deleteOfflineFiles` does the rest.
+      if (!await offlineFilesSpaceExists(_session, space)) return;
       await _locked((transaction) async {
         final current = await _reservation(reservation.fileId, transaction);
         // Another attempt has begun.
@@ -305,7 +308,12 @@ SELECT (
     );
   });
 
-  Future<T> _locked<T>(TransactionFunction<T> action) => _session.db.transactionForUser(user, action, spaceId: space);
+  /// The space cannot be deleted meanwhile, and is not created if it is missing.
+  Future<T> _locked<T>(TransactionFunction<T> action) => withOfflineFilesSpace(
+    _session,
+    space,
+    () => _session.db.transactionForUser(user, action, spaceId: space),
+  );
 
   // A transaction selects the write space, but reads cover all memberships.
   Future<OfflineFile?> _file(UuidValue id, Transaction transaction) => OfflineFile.db.findFirstRow(

@@ -1,7 +1,7 @@
 import 'package:serverpod/serverpod.dart';
 import 'package:serverpod_offline_files_server/src/business/offline_files.dart';
+import 'package:serverpod_offline_files_server/src/business/offline_files_space.dart';
 import 'package:serverpod_offline_files_server/src/generated/protocol.dart';
-import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart' show OfflineSyncSpace;
 
 /// Returns a link to download a file of [space], with its size and digest, for someone who need not be
 /// a member. Checks no access: the caller has to decide before who may have the file.
@@ -27,7 +27,7 @@ Future<OfflineFileDownload> createOfflineFileDownload(
     throw ArgumentError.value(expiresIn, 'expiresIn', 'Must be positive');
   }
   // The files of a deleted space stay until `deleteOfflineFiles`, but nobody is to get them any more.
-  if (await OfflineSyncSpace.db.findFirstRow(session, where: (t) => t.uuidSpaceId.equals(space)) == null) {
+  if (!await offlineFilesSpaceExists(session, space)) {
     throw OfflineFilesException(problem: OfflineFilesProblem.notAvailable);
   }
   return OfflineFiles.asServer(session, space).createDownload(

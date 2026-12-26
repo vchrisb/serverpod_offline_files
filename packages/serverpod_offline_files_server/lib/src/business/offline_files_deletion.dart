@@ -1,7 +1,7 @@
 import 'package:serverpod/serverpod.dart';
 import 'package:serverpod_offline_files_server/src/business/offline_files_config.dart';
+import 'package:serverpod_offline_files_server/src/business/offline_files_space.dart';
 import 'package:serverpod_offline_files_server/src/generated/protocol.dart';
-import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart' show OfflineSyncSpace;
 
 /// Deletes all files of [space], which has to be deleted before: nobody can add one then. Can be
 /// repeated, as after an interruption.
@@ -9,7 +9,7 @@ import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart
 /// Returns whether nothing is left to do. A link to upload a file works for a while, so a file that was
 /// reserved or confirmed a short time ago stays noted, for a later call to delete what may still arrive.
 Future<bool> deleteOfflineFiles(Session session, UuidValue space) async {
-  if (await OfflineSyncSpace.db.findFirstRow(session, where: (t) => t.uuidSpaceId.equals(space)) != null) {
+  if (await offlineFilesSpaceExists(session, space)) {
     throw StateError('The space ${space.uuid} is still there');
   }
   final config = session.serverpod.offlineFilesConfig;

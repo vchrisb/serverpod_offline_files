@@ -96,6 +96,45 @@ Future<void> maintainInterrupted(Session session, (UuidValue, UuidValue, {bool d
   }
 }
 
+/// Tries to delete the space while the maintenance, or else a request that the test makes meanwhile,
+/// has found it, but its sync transaction has not begun. Returns whether the deletion had to wait.
+Future<bool> deleteMeanwhile(Session session, (UuidValue, {bool maintains}) of) async {
+  final (space, :maintains) = of;
+  Future<void>? maintenance;
+  var hasWaited = false;
+  await session.db.transaction((tx) async {
+    // Holds up a sync transaction where it looks for its node, right after its space.
+    await session.db.unsafeExecute('LOCK TABLE "crdt_nodes" IN ACCESS EXCLUSIVE MODE', transaction: tx);
+    if (maintains) {
+      final other = await session.serverpod.createSession(enableLogging: false);
+      maintenance = maintainOfflineFiles(other).whenComplete(other.close);
+    }
+    final waiting = Stopwatch()..start();
+    while ((await session.db.unsafeQuery(
+      "SELECT 1 FROM pg_locks WHERE relation = 'crdt_nodes'::regclass AND NOT granted",
+      transaction: tx,
+    )).isEmpty) {
+      if (waiting.elapsed > const Duration(seconds: 10)) throw StateError('Nothing waits');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final savepoint = await tx.createSavepoint();
+    await session.db.unsafeExecute("SET LOCAL lock_timeout = '300ms'", transaction: tx);
+    try {
+      await session.db.unsafeExecute(
+        'DELETE FROM "offline_sync_spaces" WHERE "uuidSpaceId" = \'${space.uuid}\'',
+        transaction: tx,
+      );
+    } on DatabaseQueryException catch (error) {
+      // lock_not_available
+      if (error.code != '55P03') rethrow;
+      hasWaited = true;
+    }
+    await savepoint.rollback();
+  });
+  await maintenance;
+  return hasWaited;
+}
+
 /// Does something else after the file at a path was read.
 class _InterruptedStorage(
   final CloudStorage _storage,

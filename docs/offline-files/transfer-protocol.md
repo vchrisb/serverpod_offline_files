@@ -143,7 +143,8 @@ uses `transactionForUser` to serialize quota decisions in a space and
    transaction check that the same reservation is still there, insert the object, remove the reservation and set
    `uploadedAt` to `verifiedAt` if the row still exists and the field is null.
    On a mismatch, recheck under the lock and delete only a still-mismatched,
-   unconfirmed upload.
+   unconfirmed upload. A space deleted during the verification is not
+   recreated.
 
 If a response is lost, the client can start again at `createUpload`. A
 committed confirmation takes the short path. If only storage received the
@@ -265,7 +266,14 @@ references added and removed between scans.
    reference and report the missing file. The module cannot rewrite
    application data. Leave cleanup disabled until the app handles both cases.
 
-For a **deleted space**, stop new writes and coordinate with running jobs.
+For a **deleted space**, stop new writes and coordinate with running jobs. If the
+space is personal, also stop row sync for its user, which creates a missing space.
+The calls and jobs of this module never do. They lock the space while they change
+it, so a deletion waits for them. That takes a second database connection, so the
+module runs at most `(maxConnectionCount - 1) ~/ 2` such changes at once. With
+fewer than 3 connections it only checks the space before. A deletion that waits in
+a transaction which also wrote in the space can hold up a call or job for a
+minute, which then fails and can be retried.
 [`deleteOfflineFiles(session, space)`](../../packages/serverpod_offline_files_server/lib/src/business/offline_files_deletion.dart)
 rejects a space that still exists. It deletes stored bytes and retains
 records for recent confirmations until `verifiedAt + linkDuration` and for

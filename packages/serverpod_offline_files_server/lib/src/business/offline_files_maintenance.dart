@@ -1,13 +1,8 @@
 import 'package:serverpod/serverpod.dart';
 import 'package:serverpod_offline_files_server/src/business/offline_files.dart';
 import 'package:serverpod_offline_files_server/src/business/offline_files_config.dart';
+import 'package:serverpod_offline_files_server/src/business/offline_files_space.dart';
 import 'package:serverpod_offline_files_server/src/generated/protocol.dart';
-import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart' show OfflineSyncSpace;
-
-// Acting as a space creates it if missing. Skip deleted spaces before
-// entering a sync transaction or calling the application's reference lookup.
-Future<bool> _exists(Session session, UuidValue space) async =>
-    await OfflineSyncSpace.db.findFirstRow(session, where: (t) => t.uuidSpaceId.equals(space)) != null;
 
 /// Settle expired reservations, retry previously requested deletions and
 /// mark unreferenced objects. Never start a deletion of a confirmed file.
@@ -15,14 +10,14 @@ Future<void> maintainOfflineFiles(Session session) async {
   final expired = await OfflineFileReservation.db.find(session, where: (t) => t.expiresAt < DateTime.now().toUtc());
   for (final reservation in expired) {
     await _logged(session, () async {
-      if (await _exists(session, reservation.spaceUuid)) {
+      if (await offlineFilesSpaceExists(session, reservation.spaceUuid)) {
         await OfflineFiles.asServer(session, reservation.spaceUuid).settle(reservation);
       }
     });
   }
   for (final object in await _pending(session)) {
     await _logged(session, () async {
-      if (await _exists(session, object.spaceUuid)) await _finishDeletion(session, object);
+      if (await offlineFilesSpaceExists(session, object.spaceUuid)) await _finishDeletion(session, object);
     });
   }
   final references = session.serverpod.offlineFilesConfig.references;
@@ -33,7 +28,7 @@ Future<void> maintainOfflineFiles(Session session) async {
   for (final row in spaces) {
     final space = UuidValue.withValidation('${row.single}');
     await _logged(session, () async {
-      if (await _exists(session, space)) {
+      if (await offlineFilesSpaceExists(session, space)) {
         await OfflineFiles.asServer(session, space).markUnreferenced(references);
       }
     });
@@ -48,7 +43,7 @@ Future<int> deleteUnreferencedOfflineFiles(Session session, UuidValue space, {re
   if (gracePeriod <= Duration.zero) throw ArgumentError.value(gracePeriod, 'gracePeriod', 'Must be positive');
   final references = session.serverpod.offlineFilesConfig.references;
   if (references == null) throw StateError('Cleanup requires a complete reference lookup.');
-  if (!await _exists(session, space)) throw StateError('The space ${space.uuid} does not exist.');
+  if (!await offlineFilesSpaceExists(session, space)) throw StateError('The space ${space.uuid} does not exist.');
   await OfflineFiles.asServer(session, space).markUnreferenced(references, gracePeriod: gracePeriod);
   var deleted = 0;
   for (final object in await _pending(session, space)) {
