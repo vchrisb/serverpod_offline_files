@@ -89,6 +89,9 @@ class TestTransport(ServerpodClientShared client, {UuidValue? space}) implements
   Future<void> Function(Future<void> Function() confirm)? onConfirm;
   Stream<List<int>> Function(Stream<List<int>> bytes)? onDownload;
 
+  /// Before the answer of the server to what it has arrives.
+  Future<void> Function()? onConfirmed;
+
   /// Files whose confirmation always takes too long.
   final Set<UuidValue> tooSlow = {};
 
@@ -137,7 +140,9 @@ class TestTransport(ServerpodClientShared client, {UuidValue? space}) implements
   @override
   Future<Set<UuidValue>> confirmed(Set<UuidValue> fileIds) async {
     await _check();
-    return _transport.confirmed(fileIds);
+    final confirmed = await _transport.confirmed(fileIds);
+    await onConfirmed?.call();
+    return confirmed;
   }
 
   @override

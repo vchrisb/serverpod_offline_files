@@ -520,14 +520,15 @@ class OfflineFiles {
       for (final id in _isReconciled ? _store.pending : _store.stored)
         if (_rows.containsKey(id)) id,
     };
+    // The others may be uploaded in the meantime, which makes the answer outdated for them.
+    final unmarked = ids.where((id) => !_store.pending.contains(id) && !_store.isAdded(id)).toSet();
     try {
       final confirmed = ids.isEmpty ? <UuidValue>{} : await _unlessClosed(_transport.confirmed(ids));
       for (final id in ids) {
         if (_isClosed) return;
-        // One added in the meantime is not in the answer, and is uploaded anyway.
         if (confirmed.contains(id)) {
           await _store.markConfirmed(id);
-        } else if (!_store.pending.contains(id)) {
+        } else if (unmarked.contains(id)) {
           await _store.markPending(id);
         }
       }

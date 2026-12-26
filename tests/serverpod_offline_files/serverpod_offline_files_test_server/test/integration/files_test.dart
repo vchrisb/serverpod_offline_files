@@ -736,6 +736,28 @@ void main() {
       expect(await server().call(objectsOf, account), unorderedEquals([for (final row in rows.skip(3)) row.id]));
     });
 
+    test('is not repeated for an answer that was outdated when it arrived', () async {
+      tablet.transport.isOffline = true;
+      await tablet.add(randomBytes());
+      await tablet.device.sync();
+      final transport = TestTransport(tablet.device.client);
+      final resume = Completer<void>();
+      final answered = Completer<void>();
+      transport.onConfirmed = () async {
+        answered.complete();
+        await resume.future;
+      };
+      await tablet.restart(transport: transport);
+      await answered.future;
+      await tablet.until((status) => status.uploads == 0);
+      final changes = <OfflineFilesStatus>[];
+      tablet.files.statusChanges.listen(changes.add);
+      resume.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(changes, isEmpty);
+      expect(transport.count('createUpload'), 1);
+    });
+
     test('whose bytes got lost is reported', () async {
       tablet.transport.isOffline = true;
       final gone = await tablet.add(randomBytes());
