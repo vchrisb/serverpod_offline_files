@@ -925,6 +925,35 @@ void main() {
       });
     }
 
+    test('that finds the device full holds back the others, but no uploads', () async {
+      for (var i = 0; i < 9; i++) {
+        await tablet.add(randomBytes(1000));
+      }
+      await tablet.finish();
+      final delays = _LongRetry();
+      final full = await FileDevice.open(account, port: server().port, delays: delays);
+      full.transport.onDownload = (_) => Stream.error(
+        FileSystemException('Full on purpose', '', OSError('No space left on device', Platform.isWindows ? 112 : 28)),
+      );
+      await full.sync();
+      await delays.failed.future;
+      await pumpEventQueue();
+      // As many as there are transfers at once.
+      expect(full.transport.count('createDownload'), lessThanOrEqualTo(3));
+      final id = (await full.add(randomBytes(1000))).id!;
+      // Tries the downloads once more.
+      await full.sync();
+      await full.until((status) => status.uploads == 0);
+      expect(await server().call(objectsOf, account), contains(id));
+      expect(full.transport.count('createDownload'), lessThanOrEqualTo(6));
+      expect(full.files.status.downloads, 10);
+
+      full.transport.onDownload = null;
+      expect(await full.files.read(file.id!), bytes);
+      await full.sync();
+      await full.until((status) => status.isDone);
+    });
+
     test('of a file that is read comes before all others', () async {
       final others = [for (var i = 0; i < 6; i++) await tablet.add(randomBytes(1000))];
       // Those made in the same millisecond are in no order.

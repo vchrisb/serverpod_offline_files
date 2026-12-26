@@ -205,6 +205,10 @@ class OfflineFiles {
   int _disconnections = 0;
   DateTime? _pausedUntil;
 
+  /// The same for downloads by themselves, while the device has no room for them.
+  int _timesFull = 0;
+  DateTime? _fullUntil;
+
   /// Check the whole cache once, then only blocked copies on a reader’s next wake.
   bool _isReconciled = false;
   bool _recheckPending = false;
@@ -349,6 +353,7 @@ class OfflineFiles {
     // Another writer may have restored a missing server copy in the meantime.
     _recheckPending = _role == OfflineSyncSpaceRole.readOnly && _store.pending.isNotEmpty;
     _pausedUntil = null;
+    _fullUntil = null;
     for (final failure in _failures.values) {
       failure.retryAt = null;
     }
@@ -446,6 +451,7 @@ class OfflineFiles {
       }
       if (next != null) return (next, _upload);
     }
+    if (_fullUntil?.isAfter(now) ?? false) return null;
     UuidValue? next;
     for (final id in _downloads) {
       if (!isDue(id)) continue;
@@ -498,6 +504,7 @@ class OfflineFiles {
           ..error = error
           ..count += 1
           ..retryAt = DateTime.now().add(_delays.after(failure.count));
+        if (_isFull(error)) _pauseDownloads();
       }
       _requests.remove(id)?.completeError(FileNotAvailableException(id, error));
     }
@@ -510,6 +517,21 @@ class OfflineFiles {
     ServerpodClientHttpException() => false,
     _ => true,
   };
+
+  /// Whether the device has no room left. Another file would be fetched in vain.
+  static bool _isFull(Object error) =>
+      error is FileSystemException &&
+      switch (error.osError?.errorCode) {
+        final code? when Platform.isWindows => code == 39 || code == 112,
+        28 => true,
+        // The quota of the user.
+        final code => code == (Platform.isMacOS || Platform.isIOS ? 69 : 122),
+      };
+
+  void _pauseDownloads() {
+    if (_fullUntil?.isAfter(DateTime.now()) ?? false) return;
+    _fullUntil = DateTime.now().add(_delays.after(++_timesFull));
+  }
 
   void _pause() {
     // Transfers that ran at the same time fail together, which counts once.
@@ -636,6 +658,8 @@ class OfflineFiles {
       if (_role == null) return;
       await _store.keep(id, part);
       _broken.remove(id);
+      _timesFull = 0;
+      _fullUntil = null;
       // The server had it, so a copy that got lost here is no longer the only one.
       await _store.markConfirmed(id);
     } finally {
@@ -654,7 +678,7 @@ class OfflineFiles {
     final paused = _pausedUntil;
     final next = paused != null && paused.isAfter(now)
         ? paused
-        : [for (final failure in _failures.values) ?failure.retryAt]
+        : [?_fullUntil, for (final failure in _failures.values) ?failure.retryAt]
               .where((time) => time.isAfter(now))
               .fold<DateTime?>(null, (first, time) => first == null || time.isBefore(first) ? time : first);
     _timer = next == null ? null : Timer(next.difference(now) + const Duration(milliseconds: 1), _schedule);

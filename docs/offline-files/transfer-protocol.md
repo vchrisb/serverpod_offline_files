@@ -209,7 +209,8 @@ with `accessDenied`.
 
 A connection or authentication failure pauses automatic transfers together.
 File-specific failures, including an HTTP error from the storage on download,
-delay that file. Backoff starts with a two-second
+delay that file. If the device has no room for a download, all
+automatic downloads wait, while uploads and requested reads go on. Backoff starts with a two-second
 ceiling, doubles up to five minutes and uses jitter between half and all of
 the ceiling. The [default transport](../../packages/serverpod_offline_files_client/lib/src/files/offline_files_transport.dart)
 allows 30 seconds for ordinary calls and download inactivity, 60 seconds for
