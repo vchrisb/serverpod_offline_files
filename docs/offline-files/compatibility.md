@@ -65,7 +65,8 @@ the callback has counted every byte.
 After [bootstrap](../../README.md#development), run the tests from
 `tests/serverpod_offline_files/serverpod_offline_files_test_server`.
 With no environment override, `dart test test/integration/files_test.dart`
-uses database storage.
+uses database storage. CI also runs them with RustFS, in the job `s3` of
+[`check.yml`](../../.github/workflows/check.yml).
 
 For RustFS, start a disposable instance in another terminal. Keep these
 test credentials on loopback. The suite leaves objects in the bucket.

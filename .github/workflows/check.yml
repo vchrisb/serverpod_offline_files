@@ -24,3 +24,30 @@ jobs:
       - run: flutter analyze
       # With an embedded PostgreSQL, which it downloads.
       - run: dart tool/test.dart
+
+  # The same integration tests as above, with S3 instead of the storage in the database.
+  s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      rustfs:
+        # The version in docs/offline-files/compatibility.md.
+        image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+        env:
+          RUSTFS_CONSOLE_ENABLE: "false"
+          RUSTFS_ACCESS_KEY: localtest
+          RUSTFS_SECRET_KEY: localtestonly
+        ports:
+          - 127.0.0.1:19841:9000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bootstrap
+      - name: Create the bucket
+        run: >
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors
+          --aws-sigv4 aws:amz:us-east-1:s3 -u localtest:localtestonly
+          -X PUT http://127.0.0.1:19841/offline-files
+      - run: dart test test/integration/files_test.dart
+        working-directory: tests/serverpod_offline_files/serverpod_offline_files_test_server
+        env:
+          OFFLINE_FILES_S3_PORT: "19841"
