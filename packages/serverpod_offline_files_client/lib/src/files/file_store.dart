@@ -6,11 +6,12 @@ import 'package:serverpod_client/serverpod_client.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// The files in a directory, each under its id. Next to a file added here lies an empty one that
-/// says so until the server has confirmed it:
+/// says so until the server has confirmed it, and another one takes the place of a file removed here:
 ///
 /// * `<id>.added`: its row may not be committed yet. Without a row at the next start, the file is
 ///   from a transaction that was rolled back.
 /// * `<id>.pending`: its row was seen. Such a file is never deleted, even if the row disappears.
+/// * `<id>.evicted`: its bytes were removed to save space, and are only downloaded again on request.
 class FileStore {
   FileStore._(this._directory, this._lock);
 
@@ -20,6 +21,7 @@ class FileStore {
   final Set<UuidValue> _stored = {};
   final Set<UuidValue> _added = {};
   final Set<UuidValue> _pending = {};
+  final Set<UuidValue> _evicted = {};
   var _parts = 0;
 
   /// The last change of a marker. They wait for each other, as several callers can note the same.
@@ -48,7 +50,11 @@ class FileStore {
   void close() => _lock.close();
 
   /// Recover only after taking ownership and reading the current database state.
-  Future<void> recover(Future<bool> Function(UuidValue id) hasRow) async {
+  /// [isVisible] tells whether a row is there that is not hidden.
+  Future<void> recover(
+    Future<bool> Function(UuidValue id) hasRow, {
+    required bool Function(UuidValue id) isVisible,
+  }) async {
     await for (final entity in _directory.list()) {
       if (entity is! File) continue;
       final id = UuidValue.fromString(path.basenameWithoutExtension(entity.path));
@@ -59,6 +65,8 @@ class FileStore {
           _added.add(id);
         case '.pending' when id.isValid:
           _pending.add(id);
+        case '.evicted' when id.isValid:
+          _evicted.add(id);
         case '.part':
           await entity.delete();
       }
@@ -69,6 +77,9 @@ class FileStore {
       } else {
         await discard(id);
       }
+    }
+    for (final id in {..._evicted}) {
+      if (has(id) || !isVisible(id)) await _forgetEviction(id);
     }
   }
 
@@ -86,6 +97,9 @@ class FileStore {
 
   /// Whether [id] was added here, and its row not seen yet.
   bool isAdded(UuidValue id) => _added.contains(id);
+
+  /// Whether the bytes of [id] were removed by [evict], and not downloaded since.
+  bool isEvicted(UuidValue id) => _evicted.contains(id);
 
   /// Writes a new file completely, before its row.
   Future<void> add(UuidValue id, Uint8List bytes) async {
@@ -129,6 +143,7 @@ class FileStore {
   Future<void> keep(UuidValue id, File part) async {
     await part.rename(_file(id).path);
     _stored.add(id);
+    if (_evicted.contains(id)) await _forgetEviction(id);
   }
 
   /// Notes that the row of [id] is committed, but the server has not confirmed the file.
@@ -169,7 +184,37 @@ class FileStore {
     _added.remove(id);
   });
 
-  Future<void> _mark(Future<void> Function() change) {
+  /// Removes the bytes of [id] to save space, unless they may be the only ones. With [isNoted], it is
+  /// remembered. Returns whether they were removed.
+  Future<bool> evict(UuidValue id, {required bool isNoted}) => _mark(() async {
+    if (!has(id) || _added.contains(id) || _pending.contains(id)) return false;
+    try {
+      await _file(id).delete();
+    } on PathNotFoundException {
+      // Something else was faster.
+    }
+    _stored.remove(id);
+    if (isNoted) {
+      _evicted.add(id);
+      try {
+        await _file(id, '.evicted').create();
+      } on FileSystemException {
+        // As on a full device. It is remembered until the end, and may be downloaded again after that.
+      }
+    }
+    return true;
+  });
+
+  Future<void> _forgetEviction(UuidValue id) async {
+    _evicted.remove(id);
+    try {
+      await _file(id, '.evicted').delete();
+    } on PathNotFoundException {
+      // It could not be created.
+    }
+  }
+
+  Future<T> _mark<T>(Future<T> Function() change) {
     final result = _marking.then((_) => change());
     _marking = result.then((_) {}, onError: (_) {});
     return result;

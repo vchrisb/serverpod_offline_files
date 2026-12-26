@@ -101,6 +101,28 @@ missing, `status.blockedUploads` counts those copies separately from
 confirmation as sync progresses without trying to upload. Recovery resumes
 when the device learns that write access has returned.
 
+## Free up space
+
+The store never removes files by itself. `files.localFiles` has the IDs of all files
+that take up space on the device, and `files.evict(ids)` removes those that need not
+be there. For example, remove what no attachment refers to any more, after a sync.
+
+```dart
+final attachments = await Attachment.db.find(session, where: (t) => t.spaceEquals(files.space));
+final used = {for (final attachment in attachments) attachment.fileId};
+final removed = await files.evict(files.localFiles.difference(used));
+```
+
+`evict` keeps what may be the only copy: files still to be uploaded, and files that
+the server does not have. It asks the server each time, and throws without removing
+anything if that fails. Only files whose metadata row is gone need no connection.
+Rows and the copies of other devices stay. An evicted file is not downloaded
+automatically again, even after a restart, but `read` fetches it.
+
+An empty `<id>.evicted` file remembers this. If your app repairs late offline edits
+after a [cleanup on the server](../../docs/offline-files/transfer-protocol.md#retention-and-deletion),
+do that before evicting, as the cached copy may be the last one.
+
 ## Transfers
 
 Downloads are eager by default. Set `eagerDownloads: false` to fetch only

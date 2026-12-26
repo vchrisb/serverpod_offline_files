@@ -97,7 +97,10 @@ class OfflineFilesClient {
       final rows = {
         for (final row in await OfflineFile.db.find(session, where: (t) => t.spaceEquals(owner))) row.id!: row,
       };
-      await store.recover((id) async => rows.containsKey(id) || await _wasInserted(session, userId, owner, id));
+      await store.recover(
+        (id) async => rows.containsKey(id) || await _wasInserted(session, userId, owner, id),
+        isVisible: rows.containsKey,
+      );
       final files = OfflineFiles._(
         session,
         userId,
@@ -208,6 +211,9 @@ class OfflineFiles {
   /// The transfers that run.
   final Map<UuidValue, Future<void>> _running = {};
 
+  /// The files somebody reads, once for each. They are not evicted meanwhile.
+  final List<UuidValue> _reading = [];
+
   /// Who waits for a file that is not here.
   final Map<UuidValue, Completer<void>> _requests = {};
 
@@ -313,6 +319,15 @@ class OfflineFiles {
   /// if that fails.
   Future<Uint8List> read(UuidValue id) async {
     _checkOpen();
+    _reading.add(id);
+    try {
+      return await _read(id);
+    } finally {
+      _reading.remove(id);
+    }
+  }
+
+  Future<Uint8List> _read(UuidValue id) async {
     if (space != _userId) await _checkMembership();
     final cached = _broken.contains(id) ? null : await _store.read(id);
     if (_isClosed) throw FileNotAvailableException(id, 'closed');
@@ -328,6 +343,56 @@ class OfflineFiles {
     if (space != _userId) await _checkMembership();
     return await _store.read(id) ?? (throw FileNotAvailableException(id));
   }
+
+  /// All files whose bytes take up space on this device. Also those that only this device has, and those
+  /// whose row has disappeared, as after a cleanup on the server.
+  Set<UuidValue> get localFiles => {..._store.stored};
+
+  /// Removes the bytes of those of [ids] from this device that need not be here, to save space. Returns
+  /// the ones it has removed.
+  ///
+  /// Never removes what may be the only copy. A file stays that is still to be uploaded, or that the
+  /// server does not have when asked now, or that is being transferred or read. If the server cannot be asked,
+  /// this throws and removes nothing. It need not be asked about files whose row has disappeared.
+  ///
+  /// The rows stay, and other devices keep their copies. A removed file is not downloaded by itself any
+  /// more, but [read] fetches it again.
+  Future<Set<UuidValue>> evict(Iterable<UuidValue> ids) async {
+    _checkOpen();
+    if (space != _userId) await _checkMembership();
+    final candidates = ids.where(_canEvict).toSet();
+    final withRow = candidates.where(_rows.containsKey).toSet();
+    final Set<UuidValue> confirmed;
+    try {
+      confirmed = withRow.isEmpty ? const {} : await _unlessClosed(_transport.confirmed(withRow));
+    } on _Closed {
+      throw StateError('The files are closed');
+    }
+    if (_role == null) throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    final evicted = <UuidValue>{};
+    for (final id in candidates) {
+      if (_isClosed) break;
+      // Much can have happened since, also that a row has arrived.
+      final hasRow = _rows.containsKey(id);
+      if (!_canEvict(id) || hasRow && !confirmed.contains(id)) continue;
+      final removal = _store.evict(id, isNoted: hasRow);
+      await _track(removal);
+      if (await removal) {
+        evicted.add(id);
+        _broken.remove(id);
+      }
+      _sort(id);
+    }
+    _schedule();
+    return evicted;
+  }
+
+  bool _canEvict(UuidValue id) =>
+      _store.has(id) &&
+      !_store.isAdded(id) &&
+      !_store.pending.contains(id) &&
+      !_running.containsKey(id) &&
+      !_reading.contains(id);
 
   Future<void> _refreshRole() async {
     final role = await OfflineSyncSpaceMembership.roleOf(_session, userUuid: _userId, spaceUuid: space);
@@ -513,7 +578,10 @@ class OfflineFiles {
     // only added, nobody can tell any more whether their rows were committed.
     put(_uploads, belongs: isHere && (isPending || _store.isAdded(id)) && (row != null || _role == null));
     // A file that got lost here is always fetched again.
-    put(_downloads, belongs: row?.uploadedAt != null && !isHere && (_eagerDownloads || isPending));
+    put(
+      _downloads,
+      belongs: row?.uploadedAt != null && !isHere && (_eagerDownloads && !_store.isEvicted(id) || isPending),
+    );
     put(_elsewhere, belongs: row != null && row.uploadedAt == null && !isHere && !isPending);
     put(_lost, belongs: row != null && !isHere && isPending);
   }
@@ -597,6 +665,7 @@ class OfflineFiles {
       final confirmed = ids.isEmpty ? <UuidValue>{} : await _unlessClosed(_transport.confirmed(ids));
       for (final id in ids) {
         if (_isClosed) return;
+        if (_store.isEvicted(id)) continue;
         if (confirmed.contains(id)) {
           // Keeps the marker of a wrong copy until the right one is here.
           try {

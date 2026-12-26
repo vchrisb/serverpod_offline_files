@@ -1114,6 +1114,107 @@ void main() {
     });
   });
 
+  group('Eviction', () {
+    test('frees the space for good, until somebody reads the file', () async {
+      final bytes = randomBytes();
+      final id = (await tablet.add(bytes)).id!;
+      final kept = (await tablet.add(randomBytes())).id!;
+      await tablet.finish();
+      await phone.finish();
+      expect(phone.files.localFiles, {id, kept});
+
+      expect(await phone.files.evict([id, const Uuid().v7obj()]), {id});
+      expect(phone.fileOf(id).existsSync(), isFalse);
+      expect(phone.files.isOnDevice(id), isFalse);
+      expect(phone.files.localFiles, {kept});
+      expect(await phone.files.evict([id]), isEmpty);
+      // Eager downloads leave it alone, also after a restart.
+      phone.transport.calls.clear();
+      await phone.sync();
+      expect(phone.files.status.isDone, isTrue);
+      await phone.restart();
+      await phone.sync();
+      await pumpEventQueue();
+      expect(phone.files.status.isDone, isTrue);
+      expect(phone.transport.count('createDownload'), 0);
+      expect(phone.files.localFiles, {kept});
+      // The others are not affected.
+      expect(tablet.files.localFiles, {id, kept});
+
+      expect(await phone.files.read(id), bytes);
+      await phone.restart();
+      expect(phone.files.localFiles, {id, kept});
+      expect(phone.fileOf(id, '.evicted').existsSync(), isFalse);
+    });
+
+    test('keeps what may be the only copy', () async {
+      final lost = (await tablet.add(randomBytes())).id!;
+      await tablet.finish();
+      tablet.transport.isOffline = true;
+      final pending = (await tablet.add(randomBytes())).id!;
+      final staged = (await tablet.files.stage(randomBytes(), contentType: 'image/webp')).id!;
+      final all = {lost, pending, staged};
+      // The server cannot be asked.
+      await expectLater(tablet.files.evict(all), throwsA(isA<SocketException>()));
+      expect(tablet.files.localFiles, all);
+      tablet.transport.isOffline = false;
+      await server().call(forget, (account, lost));
+      expect(await tablet.files.evict(all), isEmpty);
+      expect(tablet.files.localFiles, all);
+    });
+
+    test('needs no connection for files whose row is gone', () async {
+      final id = (await tablet.add(randomBytes())).id!;
+      await tablet.finish();
+      await server().call(maintain, null);
+      await server().call(ageMark, (account, id));
+      await server().call(expireUploads, account);
+      expect(await server().call(collect, account), 1);
+      await tablet.sync();
+      expect(await OfflineFile.db.find(tablet.device.session), isEmpty);
+      expect(tablet.files.localFiles, {id});
+      tablet.transport.isOffline = true;
+      expect(await tablet.files.evict(tablet.files.localFiles), {id});
+      expect(tablet.directory.listSync().map((entry) => entry.uri.pathSegments.last), ['.offline-files.lock']);
+    });
+
+    test('does not take a file away from somebody who reads it', () async {
+      final bytes = randomBytes();
+      final id = (await tablet.add(bytes)).id!;
+      await tablet.finish();
+      await phone.finish();
+      final reading = phone.files.read(id);
+      expect(await phone.files.evict([id]), isEmpty);
+      expect(await reading, bytes);
+      for (var i = 0; i < 20; i++) {
+        // Also while it is downloaded again.
+        await phone.files.evict([id]);
+        final (read, _, _) = await (
+          phone.files.read(id),
+          phone.files.evict([id]),
+          Future<void>.delayed(Duration(milliseconds: i), () => phone.files.evict([id])),
+        ).wait;
+        expect(read, bytes);
+      }
+    });
+
+    test('needs access to the space, but not to write', () async {
+      final reader = await open(await server().newAccount());
+      final space = await server().call(share, (account, reader.device.account));
+      await tablet.sync();
+      final id = await uploadShared(space, randomBytes());
+      await reader.sync();
+      final files = await shared(reader, space);
+      await files.read(id);
+      expect(await files.evict([id]), {id});
+      await files.read(id);
+      await server().call(revokeReader, (space, reader.device.account));
+      await reader.sync();
+      await expectLater(files.evict([id]), _refused(OfflineFilesProblem.accessDenied));
+      expect(files.localFiles, {id});
+    });
+  });
+
   group('The limits', () {
     test('refuse a file that is too large', () async {
       await tablet.add(randomBytes(testMaxFileSize + 1));

@@ -21,6 +21,7 @@ class OfflineFilesStatus {
   final int blockedUploads;
 
   /// Confirmed files still waiting for a download. In on-demand mode, only those that got lost here.
+  /// Without those that were evicted.
   final int downloads;
 
   /// Files that another device has not uploaded yet.

@@ -82,8 +82,10 @@ Sharing works by space. For a single file, or for the public, the server can
 The application decides who gets it.
 
 The module provides no browser storage, OS background transfer service,
-in-place file editing or automatic eviction. By default, removing the last
-known reference leaves the object in storage and counting toward quota.
+in-place file editing or automatic eviction. Apps can
+[free up space](../../packages/serverpod_offline_files_client/README.md#free-up-space)
+themselves. By default, removing the last known reference leaves the object in
+storage and counting toward quota.
 [Opt-in cleanup](transfer-protocol.md#retention-and-deletion) reclaims space
 after a grace period. An offline device may still hold a reference, so the
 application must be able to repair late edits before enabling deletion.

@@ -102,6 +102,7 @@ the lock. The empty lock file can remain in the directory.
 | A `.part` file | Remove the incomplete write |
 | `.added` with a visible row or tombstone in the same space | Promote to `.pending`. A hidden row proves commitment but does not schedule an upload |
 | `.added` with no row, even when including hidden rows | Discard the staged copy and marker as an uncommitted add |
+| `.evicted` | Leave the file to explicit reads. Remove the marker if the bytes are there or no row is visible |
 | `.pending` without a visible row | Preserve the copy and marker even if access was revoked |
 | Stored bytes with a visible row | Ask `confirmed` about the ID. On confirmation check the length, and the digest of a pending copy, then clear pending state or download a wrong or missing copy again. Otherwise mark the copy pending |
 
@@ -159,6 +160,11 @@ and is downloaded again. If bytes are missing, concurrent reads of the same ID s
 can request a download before `uploadedAt` syncs. Eager downloads wait for
 that hint. With `eagerDownloads: false`, only explicit reads fetch bytes,
 apart from unconfirmed files whose local copy got lost.
+
+`evict` removes local copies on request. It keeps unconfirmed files and those being
+transferred or read, and asks `confirmed` about all others that have a visible row. It then
+removes the bytes and leaves an empty `<id>.evicted` marker, which excludes the
+file from eager downloads until a read has fetched it again.
 
 The client requests a temporary URL, requires HTTP 200 and hashes the stream
 while writing a temporary file. It uses the synced row's size and digest
