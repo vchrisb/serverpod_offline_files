@@ -651,7 +651,15 @@ class OfflineFiles {
       await _refreshRole();
       if (!_role.canWrite || _isClosed) return;
     }
-    final upload = await _unlessClosed(_transport.createUpload(id));
+    final OfflineFileUpload upload;
+    try {
+      upload = await _unlessClosed(_transport.createUpload(id));
+    } on OfflineFilesException catch (error) {
+      if (error.problem != OfflineFilesProblem.notAvailable) rethrow;
+      // The server had it and has retired it, but its row has not disappeared here yet.
+      await _store.markConfirmed(id);
+      return;
+    }
     if (upload.description case final description?) {
       if (!_role.canWrite) return;
       await _unlessClosed(_transport.upload(description, bytes));

@@ -256,6 +256,8 @@ references added and removed between scans.
 1. In one transaction, tombstone the synced file row and set
    `deletionStartedAt`. This decision is irreversible. The server stops
    reporting the file as confirmed and refuses new transfers under that ID.
+   A device that asks to upload it again keeps its copy, but no longer counts
+   it as pending.
 2. After commit, delete the storage object. Set `deletedAt` only after
    deletion succeeds or storage reports the object missing. Until then,
    the bytes still count toward quota. A later cleanup call or ordinary

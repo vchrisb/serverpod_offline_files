@@ -1321,6 +1321,22 @@ void main() {
       expect((await transport.createUpload(next)).description, isNotNull);
     });
 
+    test('a device that has not heard of a retirement keeps its copy, but does not wait for an upload', () async {
+      final bytes = randomBytes();
+      final id = (await tablet.add(bytes)).id!;
+      await tablet.finish();
+      await server().call(maintain, null);
+      await server().call(ageMark, (account, id));
+      await server().call(expireUploads, account);
+      expect(await server().call(collect, account), 1);
+      await tablet.restart();
+      await tablet.until((status) => status.uploads == 1);
+      await tablet.until((status) => status.isDone);
+      expect(tablet.transport.count('createUpload'), 1);
+      expect(tablet.fileOf(id, '.pending').existsSync(), isFalse);
+      expect(await tablet.files.read(id), bytes);
+    });
+
     test('a late offline reference can be repaired from cached bytes after a restart', () async {
       final bytes = randomBytes();
       final old = (await tablet.add(bytes)).id!;
