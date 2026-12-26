@@ -16,7 +16,8 @@ class OfflineFilesStatus {
   /// Unconfirmed local copies eligible for upload.
   final int uploads;
 
-  /// Unconfirmed local copies waiting for write access. Keep these bytes.
+  /// Unconfirmed local copies waiting for write access. Keep these bytes. Without any access, it
+  /// includes staged files, as nobody can tell whether their rows were committed.
   final int blockedUploads;
 
   /// Confirmed files still waiting for eager download. Zero in on-demand mode.

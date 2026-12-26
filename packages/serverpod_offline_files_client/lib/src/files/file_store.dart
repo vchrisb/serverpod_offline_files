@@ -81,6 +81,9 @@ class FileStore {
   /// Added here with a row, and not confirmed by the server.
   Set<UuidValue> get pending => _pending;
 
+  /// Added here, and their rows not seen yet.
+  Set<UuidValue> get added => _added;
+
   /// Whether [id] was added here, and its row not seen yet.
   bool isAdded(UuidValue id) => _added.contains(id);
 

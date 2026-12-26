@@ -391,6 +391,35 @@ void main() {
     expect(await server().call(objectsOf, space), [id]);
   });
 
+  test('a revocation before the first upload attempt still counts the new file', () async {
+    final space = await server().call(share, (account, await server().newAccount()));
+    await tablet.sync();
+    final files = await tablet.device.client.offlineFiles.open(
+      tablet.device.session,
+      userId: account,
+      space: space,
+      directory: Directory('${tablet.directory.path}-shared'),
+      transport: TestTransport(tablet.device.client, space: space)..isOffline = true,
+      delays: _LongRetry(),
+    );
+    addTearDown(files.close);
+    // Pauses the uploads.
+    await expectLater(files.read(const Uuid().v7obj()), _notAvailable);
+    final id = (await files.add(randomBytes(), contentType: 'image/webp')).id!;
+    if (files.status.uploads == 0) await files.statusChanges.firstWhere((s) => s.uploads == 1);
+    expect(File('${tablet.directory.path}-shared/$id.added').existsSync(), isTrue);
+    final changes = <OfflineFilesStatus>[];
+    files.statusChanges.listen(changes.add);
+    await server().call(revokeReader, (space, account));
+    await tablet.device.sync();
+    if (files.status.blockedUploads == 0) await files.statusChanges.firstWhere((s) => s.blockedUploads == 1);
+    // Not even for a moment, whether the rows or the role disappear first.
+    expect(changes.where((status) => status.isDone), isEmpty);
+    expect(files.isOnDevice(id), isTrue);
+    expect(files.status.blockedUploads, 1);
+    expect(files.status.isDone, isFalse);
+  });
+
   test('a downgrade during upload leaves confirmation to server maintenance', () async {
     final space = await server().call(share, (account, await server().newAccount()));
     await tablet.sync();

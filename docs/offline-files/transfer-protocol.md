@@ -214,7 +214,8 @@ Closing a store stops local work. An upload already sent may finish remotely.
 Read [`OfflineFilesStatus`](../../packages/serverpod_offline_files_client/lib/src/files/offline_files_status.dart)
 as a snapshot of local work. `isDone` requires zero `uploads`, `blockedUploads`
 and eager `downloads`, and an empty `lost` set. A pending source that is
-missing or known to be corrupt needs attention. `problem` reports a refusal
+missing or known to be corrupt needs attention. After a revocation,
+`blockedUploads` includes staged files whose rows may not be committed. `problem` reports a refusal
 affecting an eligible upload. `elsewhere` counts rows awaiting bytes from
 another device and does not prevent `isDone`. An on-demand store can be
 done with an empty cache. Before clearing local data, account for unsynced

@@ -113,6 +113,7 @@ class OfflineFilesClient {
       files._closing.future.ignore();
       files._rowsSubscription = session.db
           .watch<OfflineFile>(where: OfflineFile.t.spaceEquals(owner))
+          .asyncMap(files._withRole)
           .listen(files._onRows);
       if (owner != userId) {
         // Role-only changes do not emit merge events or change file rows. Do not
@@ -352,12 +353,14 @@ class OfflineFiles {
   }
 
   Future<void> _refresh() async {
-    // A grant can change without changing a single file row.
-    if (space != _userId) {
-      await _refreshRole();
-      if (_isClosed) return;
-    }
-    _onRows(await OfflineFile.db.find(_session, where: (t) => t.spaceEquals(space)));
+    _onRows(await _withRole(await OfflineFile.db.find(_session, where: (t) => t.spaceEquals(space))));
+  }
+
+  /// Learns the role after [rows] were read and before they are used. A revocation hides them, which
+  /// must not look as if nothing were left to upload. A grant can also change without any of them.
+  Future<List<OfflineFile>> _withRole(List<OfflineFile> rows) async {
+    if (space != _userId && !_isClosed) await _track(_refreshRole());
+    return rows;
   }
 
   /// Ends the transfers. The files and the database are not used any more once this has returned.
@@ -446,8 +449,9 @@ class OfflineFiles {
   /// Unconfirmed copies, including those waiting for write access.
   Iterable<UuidValue> get _pendingUploads {
     // When membership is revoked sync hides the rows. The pending markers
-    // still identify committed bytes that must survive until a re-grant.
-    final ids = _role == null ? _store.pending : _rows.keys;
+    // still identify committed bytes that must survive until a re-grant. Of those
+    // only added, nobody can tell any more whether their rows were committed.
+    final ids = _role == null ? {..._store.pending, ..._store.added} : _rows.keys;
     return ids.where(
       (id) => (_store.pending.contains(id) || _store.isAdded(id)) && _store.has(id) && !_broken.contains(id),
     );
