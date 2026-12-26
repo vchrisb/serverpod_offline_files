@@ -809,6 +809,33 @@ void main() {
       });
     }
 
+    test('that cannot be read does not hold up the others', () async {
+      // The server has it, but the answer is lost.
+      tablet.transport.onConfirm = (confirm) async {
+        await confirm();
+        throw const SocketException('Interrupted');
+      };
+      final id = (await tablet.add(randomBytes())).id!;
+      await tablet.sync();
+      while ((await server().call(objectsOf, account)).isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      tablet.transport.isOffline = true;
+      final transport = TestTransport(tablet.device.client);
+      var answers = 0;
+      transport.onConfirmed = () async => answers++;
+      void allow(String mode) => expect(Process.runSync('chmod', [mode, tablet.fileOf(id).path]).exitCode, 0);
+      await tablet.restart(transport: transport, meanwhile: () async => allow('000'));
+      // Longer than several pauses.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(answers, 1);
+      expect(tablet.files.status.uploads, 1);
+      expect(tablet.fileOf(id, '.pending').existsSync(), isTrue);
+      allow('600');
+      await tablet.files.wake();
+      await tablet.until((status) => status.isDone);
+    });
+
     test('that was confirmed is fetched again if the copy got shorter', () async {
       final bytes = randomBytes();
       final id = (await tablet.add(bytes)).id!;

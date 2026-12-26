@@ -533,10 +533,14 @@ class OfflineFiles {
         if (_isClosed) return;
         if (confirmed.contains(id)) {
           // Keeps the marker of a wrong copy until the right one is here.
-          if (await _isWrong(id)) {
-            _broken.add(id);
-          } else {
-            await _store.markConfirmed(id);
+          try {
+            if (await _isWrong(id)) {
+              _broken.add(id);
+            } else {
+              await _store.markConfirmed(id);
+            }
+          } on FileSystemException {
+            // Cannot be read now. It keeps its marker, and must not hold up the others.
           }
         } else if (unmarked.contains(id)) {
           await _store.markPending(id);
