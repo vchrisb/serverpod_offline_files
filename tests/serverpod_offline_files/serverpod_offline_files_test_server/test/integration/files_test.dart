@@ -1252,6 +1252,18 @@ void main() {
       expect(await server().call(unreferencedOf, account), {attachment.fileId});
     });
 
+    test('a file is not confirmed if its upload is removed meanwhile', () async {
+      final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+      tablet.transport.isOffline = true;
+      final bytes = randomBytes();
+      final id = (await tablet.add(bytes)).id!;
+      await tablet.device.sync();
+      await transport.upload((await transport.createUpload(id)).description!, bytes);
+      await server().call(expireReservations, account);
+      await server().call(maintainInterrupted, (account, id, deletesSpace: false));
+      expect(await server().call(objectsOf, account), isEmpty);
+    });
+
     test('an upload that was not confirmed is settled', () async {
       final transport = ServerpodOfflineFilesTransport(tablet.device.client);
       tablet.transport.isOffline = true;

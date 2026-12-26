@@ -78,6 +78,53 @@ Future<void> forget(Session session, FileOfSpace file) async {
 
 Future<void> maintain(Session session, void _) => maintainOfflineFiles(session);
 
+/// Runs the maintenance, and in between, as soon as the bytes of the file are checked, removes the
+/// space or else the upload.
+Future<void> maintainInterrupted(Session session, (UuidValue, UuidValue, {bool deletesSpace}) file) async {
+  final (space, id, :deletesSpace) = file;
+  final storages = session.serverpod.storage;
+  final original = _storage(session);
+  storages[original.storageId] = _InterruptedStorage(original, _path(space, id), () async {
+    if (deletesSpace) return deleteSpace(session, space);
+    await original.deleteFile(session: session, path: _path(space, id));
+    await OfflineFileReservation.db.deleteWhere(session, where: (t) => t.fileId.equals(id));
+  });
+  try {
+    await maintainOfflineFiles(session);
+  } finally {
+    storages[original.storageId] = original;
+  }
+}
+
+/// Does something else after the file at a path was read.
+class _InterruptedStorage(
+  final CloudStorage _storage,
+  final String _path,
+  final Future<void> Function() _interrupt,
+) implements CloudStorage {
+  @override
+  Future<bool> verifyUpload({required Session session, required String path}) =>
+      _storage.verifyUpload(session: session, path: path);
+
+  @override
+  Future<FileStat> statFile({required Session session, required String path}) =>
+      _storage.statFile(session: session, path: path);
+
+  @override
+  Future<ByteData> retrieveFile({required Session session, required String path}) async {
+    final bytes = await _storage.retrieveFile(session: session, path: path);
+    if (path == _path) await _interrupt();
+    return bytes;
+  }
+
+  @override
+  Future<void> deleteFile({required Session session, required String path}) =>
+      _storage.deleteFile(session: session, path: path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<bool> deleteFiles(Session session, UuidValue space) => deleteOfflineFiles(session, space);
 
 /// As if the links to upload files had expired.

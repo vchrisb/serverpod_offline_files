@@ -165,6 +165,10 @@ SELECT (
       case _Upload.right:
         await _locked((transaction) async {
           if (await _object(fileId, transaction) != null) return;
+          // Cleanup may have removed the checked bytes, along with the reservation.
+          if ((await _reservation(fileId, transaction))?.id != reservation.id) {
+            throw OfflineFilesException(problem: OfflineFilesProblem.notReserved);
+          }
           // It may have expired since, and its room may be taken.
           if (!await _hasRoom(fileId, reservation.byteSize, transaction)) {
             throw OfflineFilesException(problem: OfflineFilesProblem.quotaExceeded);

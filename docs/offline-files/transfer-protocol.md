@@ -140,7 +140,7 @@ uses `transactionForUser` to serialize quota decisions in a space and
    before commit. Inspect the bytes even in that case.
 5. **Commit.** Lock the space again, check for a concurrent confirmation,
    and recheck quota because the reservation may have expired. In one
-   transaction insert the object, remove the reservation and set
+   transaction check that the same reservation is still there, insert the object, remove the reservation and set
    `uploadedAt` to `verifiedAt` if the row still exists and the field is null.
    On a mismatch, recheck under the lock and delete only a still-mismatched,
    unconfirmed upload.
