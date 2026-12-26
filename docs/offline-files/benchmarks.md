@@ -40,6 +40,9 @@ exact number of calls, in
 CI therefore fails if a transfer needs another round trip. It does not
 check times, which vary too much on shared runners.
 
+[`load_test.dart`](../../tests/serverpod_offline_files/serverpod_offline_files_test_server/test/benchmark/load_test.dart)
+runs the load benchmark with four devices, only to see that it works.
+
 After adding a scenario to
 [`scenarios.dart`](../../tests/serverpod_offline_files/serverpod_offline_files_test_server/benchmark/src/scenarios.dart),
 add its calls to that test.
@@ -71,13 +74,66 @@ Medians on an Apple M6 with 12 processors, macOS and Dart 3.14.4, in December 20
 
 Three more runs of the same code stayed within 13% of these.
 
+The scenarios with a server were measured with `relic_native` 2.0.0, which
+[holds them up](#relic_native-211-is-needed-for-scale). Compare only runs with
+the same version.
+
+## Many devices at once
+
+[`load.dart`](../../tests/serverpod_offline_files/serverpod_offline_files_test_server/benchmark/load.dart)
+measures the server under load. Every device is a real client with a database
+of its own. Two share an account: each sends its files, and then receives those
+of the other. All devices do the same at the same time, which is a worst case.
+
+Compile it. With `dart run`, 20 devices take 7.4 GB of memory instead of 0.4 GB.
+
+```sh
+cd tests/serverpod_offline_files/serverpod_offline_files_test_server
+dart build cli -t benchmark/load.dart -o .dart_tool/benchmark/build
+.dart_tool/benchmark/build/bundle/bin/load --devices=100,500,1000
+```
+
+`--files` and `--size` change what each device sends, and `--save` also writes
+the median and 99th percentile of every call. It exits with 1 if a step fails,
+and stops when the computer runs low on memory. A device takes 2 to 4 MB in
+larger runs. Failed calls are counted even if a later attempt succeeds.
+
+Single runs on an Apple M6 with 12 processors and 32 GB, in December 2026, with
+4 files of 20 KiB for each device:
+
+| `relic_native` | Devices | Uploads per second | Failed upload calls | Downloads per second |
+| --- | --- | --- | --- | --- |
+| 2.0.0, as in Serverpod 4.2.0 | 1000 | 118 | 0 | 396 |
+| | 1250 | 105 | 735 | 370 |
+| | 2000 | 45 | 21856 | 286 |
+| 2.1.1 | 1000 | 361 | 0 | 2572 |
+| | 2000 | 343 | 0 | 736 |
+| | 3000 | 309 | 0 | 483 |
+| | 4000 | 255 | 7443 | 403 |
+
+Calls fail once they wait for more than 20 seconds, the default
+`connectionTimeout` of a Serverpod client. It ends them before the longer
+timeouts of this module do. The attempts that follow add to the load, so the
+server gets slower from there on. All files arrived in all of these runs.
+
+### `relic_native` 2.1.1 is needed for scale
+
+Serverpod 4.2.0 pins `relic_native` 2.0.0, which can hold up every answer of the
+database by up to 1 ms. An upload waits for many of them, so the server is half
+idle while requests queue. See
+[Compatibility](compatibility.md#relic_native-211--http-adapter-under-load).
+
+With 2.1.1, uploads are limited by the one processor that a Serverpod process runs
+Dart code on. More need more processes, which was not measured.
+
 ## What they leave out
 
-* **Many clients.** One device is timed at a time, with up to three transfers at
-  once. This says nothing about a server under load
+* **Many clients**, in the scenarios. One device is timed at a time, with up to
+  three transfers at once. For a server under load, see
+  [many devices at once](#many-devices-at-once)
 * **The network.** There is no latency, so compare the number of calls for
   slow connections
 * **Real devices and storage.** The bytes are in PostgreSQL, through Serverpod's
   database storage
-* **Memory.** The devices and the server share one process
+* **Memory**, in the scenarios. The devices and the server share one process
 * **Row sync**, which belongs to `serverpod_offline_sync`

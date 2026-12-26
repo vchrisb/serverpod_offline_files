@@ -41,6 +41,10 @@ the space limit, or the storage ID is blank. Empty files are still allowed.
 Use a positive `linkDuration` and a longer `reservationDuration`. Leave time
 for the server to commit the reservation and issue the upload link.
 
+For more than about 1000 devices at once, the server needs `relic_native` 2.1.1,
+which Serverpod 4.2.0 does not have yet. See
+[Compatibility](../../docs/offline-files/compatibility.md#relic_native-211--http-adapter-under-load).
+
 ## Access and lifecycle
 
 The generated endpoint delegates to `session.offlineFiles`. The authenticated

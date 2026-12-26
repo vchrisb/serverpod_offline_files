@@ -60,6 +60,17 @@ Evaluate chunked input to `FileUploader.upload` for byte-level progress on
 large files. Keep the file pending until the server confirms it, even when
 the callback has counted every byte.
 
+### `relic_native` 2.1.1 — HTTP adapter under load
+
+**Running at scale needs `relic_native` 2.1.1.** Serverpod 4.2.0 pins 2.0.0,
+whose event loop can hold up every answer of the database by up to 1 ms. One
+server then manages about 118 uploads per second instead of 361, and calls time
+out with somewhat more than 1000 devices at once. See the
+[measurements](benchmarks.md#many-devices-at-once). The changelog has the fix in
+2.0.1 already, but only 2.1.1 was tested here.
+
+Update once a Serverpod release includes it, and repeat the measurements.
+
 ## Reproduce the storage checks
 
 After [bootstrap](../../README.md#development), run the tests from

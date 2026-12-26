@@ -153,11 +153,14 @@ class BenchDevice(final Device _device, final MeteredTransport transport, {requi
     await files.insert(staged);
   }
 
-  Future<void> until(bool Function(OfflineFilesStatus status) test) async {
+  Future<void> until(
+    bool Function(OfflineFilesStatus status) test, {
+    Duration timeout = const Duration(minutes: 2),
+  }) async {
     if (test(files.status)) return;
     await files.statusChanges
         .firstWhere(test)
-        .timeout(const Duration(minutes: 2), onTimeout: () => throw StateError('Still ${files.status}'));
+        .timeout(timeout, onTimeout: () => throw StateError('Still ${files.status}'));
   }
 
   /// Lets the transfers begin that were held back, and measures until [isDone].
