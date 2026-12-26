@@ -309,11 +309,20 @@ SELECT (
   });
 
   /// The space cannot be deleted meanwhile, and is not created if it is missing.
-  Future<T> _locked<T>(TransactionFunction<T> action) => withOfflineFilesSpace(
-    _session,
-    space,
-    () => _session.db.transactionForUser(user, action, spaceId: space),
-  );
+  Future<T> _locked<T>(TransactionFunction<T> action) async {
+    try {
+      return await withOfflineFilesSpace(
+        _session,
+        space,
+        () => _session.db.transactionForUser(user, action, spaceId: space),
+      );
+    } on OfflineSyncSpaceRoleException {
+      // Taken away since the access was checked, as while the storage was waited for.
+      throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    } on OfflineSyncSpaceMembershipException {
+      throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    }
+  }
 
   // A transaction selects the write space, but reads cover all memberships.
   Future<OfflineFile?> _file(UuidValue id, Transaction transaction) => OfflineFile.db.findFirstRow(

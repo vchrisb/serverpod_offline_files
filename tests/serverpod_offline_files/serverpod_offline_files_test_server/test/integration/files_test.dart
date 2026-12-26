@@ -391,6 +391,27 @@ void main() {
     expect(await server().call(objectsOf, space), [id]);
   });
 
+  for (final revokes in [false, true]) {
+    test('a confirmation tells that ${revokes ? 'all' : 'write'} access was lost during the check', () async {
+      final space = await server().call(share, (account, await server().newAccount()));
+      await tablet.sync();
+      final files = await shared(
+        tablet,
+        space,
+        transport: TestTransport(tablet.device.client, space: space)..isOffline = true,
+      );
+      final bytes = randomBytes();
+      final id = (await files.add(bytes, contentType: 'image/webp')).id!;
+      await tablet.device.sync();
+      final transport = ServerpodOfflineFilesTransport(tablet.device.client, space: space);
+      addTearDown(transport.close);
+      await transport.upload((await transport.createUpload(id)).description!, bytes);
+      await server().call(restrictDuringCheck, (space, id, account, revokes: revokes));
+      await expectLater(transport.confirmUpload(id), _refused(OfflineFilesProblem.accessDenied));
+      expect(await server().call(objectsOf, space), isEmpty);
+    });
+  }
+
   test('a pending copy that disappears before the server confirms it is fetched again', () async {
     final space = await server().call(share, (account, await server().newAccount()));
     await tablet.sync();

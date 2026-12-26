@@ -149,6 +149,25 @@ Future<bool> deleteMeanwhile(Session session, (UuidValue, {bool maintains}) of) 
   return hasWaited;
 }
 
+/// Takes away the write access of the user, or all access, as soon as the bytes of the file are checked.
+Future<void> restrictDuringCheck(
+  Session session,
+  (UuidValue, UuidValue, UuidValue, {bool revokes}) of,
+) async {
+  final (space, id, user, :revokes) = of;
+  final pod = session.serverpod;
+  final original = _storage(session);
+  pod.storage[original.storageId] = _InterruptedStorage(original, _path(space, id), () async {
+    pod.storage[original.storageId] = original;
+    final other = await pod.createSession(enableLogging: false);
+    try {
+      await (revokes ? revokeReader(other, (space, user)) : setWriteAccess(other, (space, user, false)));
+    } finally {
+      await other.close();
+    }
+  });
+}
+
 /// Does something else after the file at a path was read.
 class _InterruptedStorage(
   final CloudStorage _storage,
