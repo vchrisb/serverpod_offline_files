@@ -1,0 +1,8 @@
+### Something to keep, with a file. The app owns this reference, and the module the file.
+class: Attachment
+table: attachment
+database: sync
+fields:
+  name: String
+  ### The id of an `OfflineFile`.
+  fileId: UuidValue

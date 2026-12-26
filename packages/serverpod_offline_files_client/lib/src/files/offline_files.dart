@@ -1,0 +1,666 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:serverpod_client/serverpod_client.dart';
+import 'package:serverpod_database/serverpod_database.dart' show Transaction;
+import 'package:serverpod_offline_files_client/src/files/file_not_available_exception.dart';
+import 'package:serverpod_offline_files_client/src/files/file_store.dart';
+import 'package:serverpod_offline_files_client/src/files/offline_files_status.dart';
+import 'package:serverpod_offline_files_client/src/files/offline_files_transport.dart';
+import 'package:serverpod_offline_files_client/src/files/retry_delays.dart';
+import 'package:serverpod_offline_files_client/src/protocol/protocol.dart';
+import 'package:serverpod_offline_sync_client/serverpod_offline_sync_client.dart'
+    show
+        IncludeTombstonedRows,
+        OfflineSyncClientExtension,
+        OfflineSyncDatabaseSession,
+        OfflineSyncOnMergeSuccess,
+        OfflineSyncSpaceMember,
+        OfflineSyncSubscription,
+        OfflineSyncSpaceMembership,
+        OfflineSyncSpaceRole,
+        OfflineSyncSpaceRoleWriteAccess,
+        SpaceUuidFilter;
+
+/// Binds the generated module caller to the application's authenticated client.
+extension OfflineFilesClientExtension on ServerpodClientShared {
+  static final _clients = Expando<OfflineFilesClient>();
+
+  OfflineFilesClient get offlineFiles => _clients[this] ??= OfflineFilesClient(this);
+}
+
+class OfflineFilesClient {
+  OfflineFilesClient(this._client);
+
+  final ServerpodClientShared _client;
+  final _stores = Expando<Set<OfflineFiles>>();
+
+  /// Sync rows once, then refresh every open store on this session, even if
+  /// there were no merges. Transfers run independently of the row exchange.
+  Future<void> syncOnce(
+    OfflineSyncDatabaseSession session, {
+    OfflineSyncOnMergeSuccess? onMergeSuccess,
+  }) async {
+    await _client.offlineSync.syncOnce(session, onMergeSuccess: onMergeSuccess);
+    await Future.wait([for (final store in _stores[session] ?? const <OfflineFiles>{}) store.wake()]);
+  }
+
+  /// Keep rows in sync and retry transfers when their space makes progress.
+  /// The caller owns the subscription and cancels it before closing the session.
+  OfflineSyncSubscription syncContinuously(
+    OfflineSyncDatabaseSession session, {
+    OfflineSyncOnMergeSuccess? onMergeSuccess,
+  }) {
+    final stores = _stores[session] ??= {};
+    for (final store in stores) {
+      store._retry();
+    }
+    return _client.offlineSync.syncContinuously(
+      session,
+      onMergeSuccess: (event) async {
+        await onMergeSuccess?.call(event);
+        for (final store in stores) {
+          if (store.space == event.spaceUuid) store._retry();
+        }
+      },
+    );
+  }
+
+  /// Open one store per account and space. Use the same [userId] as createSyncSession.
+  /// The directory must be private to this store. A second open throws [StateError].
+  Future<OfflineFiles> open(
+    OfflineSyncDatabaseSession session, {
+    required UuidValue userId,
+    required Directory directory,
+    UuidValue? space,
+    int concurrency = 3,
+    bool eagerDownloads = true,
+    RetryDelays? delays,
+    OfflineFilesTransport? transport,
+  }) async {
+    if (concurrency < 1) throw ArgumentError.value(concurrency, 'concurrency');
+    final owner = space ?? userId;
+    final role = await OfflineSyncSpaceMembership.roleOf(session, userUuid: userId, spaceUuid: owner);
+    if (role == null) {
+      throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    }
+    final store = await FileStore.open(directory);
+    OfflineFiles? opened;
+    try {
+      final rows = {
+        for (final row in await OfflineFile.db.find(session, where: (t) => t.spaceEquals(owner))) row.id!: row,
+      };
+      await store.recover((id) async => rows.containsKey(id) || await _wasInserted(session, userId, owner, id));
+      final files = OfflineFiles._(
+        session,
+        userId,
+        owner,
+        role,
+        eagerDownloads,
+        store,
+        transport ?? ServerpodOfflineFilesTransport(_client, space: space),
+        stores: _stores[session] ??= {},
+        concurrency: concurrency,
+        delays: delays ?? RetryDelays(),
+      ).._rows = rows;
+      opened = files;
+      files._closing.future.ignore();
+      files._rowsSubscription = session.db
+          .watch<OfflineFile>(where: OfflineFile.t.spaceEquals(owner))
+          .listen(files._onRows);
+      if (owner != userId) {
+        // Role-only changes do not emit merge events or change file rows. Do not
+        // filter with distinct(): [_refreshRole] may have applied a change that the
+        // throttled watch skipped, and _onRole ignores repeated roles anyway.
+        final t = OfflineSyncSpaceMember.t;
+        files._membership = session.db
+            .watch<OfflineSyncSpaceMember>(where: t.userUuid.equals(userId) & t.space.uuidSpaceId.equals(owner))
+            .map((rows) => rows.singleOrNull?.role)
+            .listen(files._onRole);
+      }
+      files._stores.add(files);
+      files._schedule();
+      return files;
+    } catch (_) {
+      if (opened == null) {
+        store.close();
+      } else {
+        await opened.close();
+      }
+      rethrow;
+    }
+  }
+}
+
+// A tombstone proves the insert committed even if the row disappeared before
+// scheduling the first upload. Never feed hidden rows to the transfer scheduler.
+Future<bool> _wasInserted(OfflineSyncDatabaseSession session, UuidValue user, UuidValue space, UuidValue id) async {
+  final row = await OfflineFile.db.findFirstRow(
+    session,
+    where: (t) => t.id.equals(id) & t.spaceEquals(space) & t.includeHiddenRows,
+  );
+  if (row != null) return true;
+  // Revoked memberships hide even tombstones. Defer cleanup until we have access.
+  if (user != space && await OfflineSyncSpaceMembership.roleOf(session, userUuid: user, spaceUuid: space) == null) {
+    throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+  }
+  return false;
+}
+
+/// The files of one space on this device.
+///
+/// There is no queue: what is to be done follows from the rows, from the files on the device and from
+/// what the server says, so it goes on after a restart. Use [OfflineFilesClient.syncOnce] or
+/// [OfflineFilesClient.syncContinuously] to coordinate transfers with row sync.
+class OfflineFiles {
+  OfflineFiles._(
+    this._session,
+    this._userId,
+    this.space,
+    this._role,
+    this._eagerDownloads,
+    this._store,
+    this._transport, {
+    required this._stores,
+    required this._concurrency,
+    required this._delays,
+  });
+
+  final OfflineSyncDatabaseSession _session;
+  final UuidValue _userId;
+  final UuidValue space;
+  OfflineSyncSpaceRole? _role;
+  final bool _eagerDownloads;
+  final FileStore _store;
+  final OfflineFilesTransport _transport;
+  final Set<OfflineFiles> _stores;
+  final int _concurrency;
+  final RetryDelays _delays;
+
+  /// By id.
+  Map<UuidValue, OfflineFile> _rows = {};
+
+  /// The transfers that run.
+  final Map<UuidValue, Future<void>> _running = {};
+
+  /// Who waits for a file that is not here.
+  final Map<UuidValue, Completer<void>> _requests = {};
+
+  /// The files that failed for a reason of their own, and when to try them again.
+  final Map<UuidValue, _Failure> _failures = {};
+
+  /// Files whose bytes are here, but not the right ones.
+  final Set<UuidValue> _broken = {};
+
+  /// How often in a row the server could not be reached, and until when to leave it alone.
+  int _disconnections = 0;
+  DateTime? _pausedUntil;
+
+  /// Check the whole cache once, then only blocked copies on a reader’s next wake.
+  bool _isReconciled = false;
+  bool _recheckPending = false;
+  Future<void>? _reconciliation;
+
+  /// Local operations that must finish before releasing the directory.
+  final Set<Future<void>> _operations = {};
+  Future<void>? _closingStore;
+
+  Timer? _timer;
+  StreamSubscription<List<OfflineFile>>? _rowsSubscription;
+  StreamSubscription<OfflineSyncSpaceRole?>? _membership;
+  final Completer<Never> _closing = Completer();
+  final StreamController<OfflineFilesStatus> _statusChanges = StreamController.broadcast();
+  OfflineFilesStatus _status = const OfflineFilesStatus();
+
+  OfflineFilesStatus get status => _status;
+
+  Stream<OfflineFilesStatus> get statusChanges => _statusChanges.stream;
+
+  bool get _isClosed => _closing.isCompleted;
+
+  /// Whether [read] needs no connection.
+  bool isOnDevice(UuidValue id) => _store.has(id);
+
+  /// Adds a file: its bytes at once, and its row in [transaction], along with what refers to it. If
+  /// that is rolled back, the bytes are removed at the next start.
+  Future<OfflineFile> add(Uint8List bytes, {required String contentType, Transaction? transaction}) async {
+    final file = await stage(bytes, contentType: contentType);
+    await insert([file], transaction: transaction);
+    return file;
+  }
+
+  /// Writes only the bytes of a file, for its row to follow with [insert]. *Why:* several large files
+  /// would keep a transaction open for long.
+  Future<OfflineFile> stage(Uint8List bytes, {required String contentType}) async {
+    _checkOpen();
+    if (!_role.canWrite) throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    final id = const Uuid().v7obj();
+    final digest = await _digestOf(bytes);
+    _checkOpen();
+    await _track(_store.add(id, bytes));
+    return OfflineFile(id: id, contentType: contentType, byteSize: bytes.length, sha256: digest);
+  }
+
+  /// Adds the rows of files from [stage]. If supplied, [transaction] must
+  /// target this store's space. Let an error roll back the transaction.
+  Future<void> insert(List<OfflineFile> files, {Transaction? transaction}) async {
+    _checkOpen();
+    if (files.isEmpty) return;
+    if (transaction != null) {
+      final inserted = await OfflineFile.db.insert(_session, files, transaction: transaction);
+      // One batch always lands in one space. The sync engine hides its local id.
+      final row = await OfflineFile.db.findFirstRow(
+        _session,
+        where: (t) => t.id.equals(inserted.first.id!) & t.spaceEquals(space),
+        transaction: transaction,
+      );
+      if (row == null) throw StateError('The transaction belongs to a different file space.');
+      return;
+    }
+    await _session.db.transactionForUser(
+      _userId,
+      (tx) => OfflineFile.db.insert(_session, files, transaction: tx),
+      spaceId: space,
+    );
+  }
+
+  /// Removes the bytes of those of the [files] from [stage] that have no row.
+  Future<void> discard(Iterable<OfflineFile> files) async {
+    _checkOpen();
+    for (final OfflineFile(:id) in files) {
+      if (!await _wasInserted(_session, _userId, space, id!)) {
+        _checkOpen();
+        await _track(_store.discard(id));
+      }
+    }
+  }
+
+  /// The bytes of a file, which is downloaded first if needed. Throws a [FileNotAvailableException]
+  /// if that fails.
+  Future<Uint8List> read(UuidValue id) async {
+    _checkOpen();
+    if (space != _userId) await _checkMembership();
+    final cached = await _store.read(id);
+    if (_isClosed) throw FileNotAvailableException(id, 'closed');
+    if (_role == null) throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+    if (cached != null) return cached;
+    final request = _requests.putIfAbsent(id, Completer.new);
+    _schedule();
+    await request.future;
+    if (space != _userId) await _checkMembership();
+    return await _store.read(id) ?? (throw FileNotAvailableException(id));
+  }
+
+  Future<void> _refreshRole() async {
+    final role = await OfflineSyncSpaceMembership.roleOf(_session, userUuid: _userId, spaceUuid: space);
+    _onRole(role);
+  }
+
+  void _onRole(OfflineSyncSpaceRole? role) {
+    if (_isClosed || role == _role) return;
+    _role = role;
+    _retry();
+    if (role != null) return;
+    for (final request in _requests.values) {
+      request.completeError(OfflineFilesException(problem: OfflineFilesProblem.accessDenied));
+    }
+    _requests.clear();
+  }
+
+  Future<void> _checkMembership() async {
+    await _refreshRole();
+    _checkOpen();
+    if (_role == null) throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
+  }
+
+  /// Tries at once what waits after a failure. Once it has returned, [status] knows of all files whose
+  /// rows are committed.
+  Future<void> wake() async {
+    if (_isClosed) return;
+    await _track(_refresh());
+    _retry();
+  }
+
+  Future<void> _track(Future<void> operation) async {
+    _operations.add(operation);
+    try {
+      await operation;
+    } finally {
+      _operations.remove(operation);
+    }
+  }
+
+  void _retry() {
+    if (_isClosed) return;
+    // Another writer may have restored a missing server copy in the meantime.
+    _recheckPending = _role == OfflineSyncSpaceRole.readOnly && _store.pending.isNotEmpty;
+    _pausedUntil = null;
+    for (final failure in _failures.values) {
+      failure.retryAt = null;
+    }
+    _schedule();
+  }
+
+  Future<void> _refresh() async {
+    // A grant can change without changing a single file row.
+    if (space != _userId) {
+      await _refreshRole();
+      if (_isClosed) return;
+    }
+    _onRows(await OfflineFile.db.find(_session, where: (t) => t.spaceEquals(space)));
+  }
+
+  /// Ends the transfers. The files and the database are not used any more once this has returned.
+  Future<void> close() => _closingStore ??= _close();
+
+  Future<void> _close() async {
+    try {
+      _stores.remove(this);
+      _closing.completeError(const _Closed());
+      _timer?.cancel();
+      _transport.close();
+      await _membership?.cancel();
+      await _rowsSubscription?.cancel();
+      await Future.wait([
+        ..._running.values,
+        ?_reconciliation,
+        for (final operation in _operations) operation.then((_) {}, onError: (_) {}),
+      ]);
+      for (final MapEntry(key: id, value: request) in _requests.entries) {
+        request.completeError(FileNotAvailableException(id, 'closed'));
+      }
+      _requests.clear();
+      await _statusChanges.close();
+    } finally {
+      _store.close();
+    }
+  }
+
+  void _checkOpen() {
+    if (_isClosed) throw StateError('The files are closed');
+  }
+
+  void _onRows(List<OfflineFile> rows) {
+    if (_isClosed) return;
+    for (final row in rows) {
+      // Another device has uploaded it: no reason to wait any longer.
+      if (row.uploadedAt != null && _rows[row.id!]?.uploadedAt == null) _failures.remove(row.id);
+    }
+    _rows = {for (final row in rows) row.id!: row};
+    _schedule();
+  }
+
+  /// Starts what can be done now.
+  void _schedule() {
+    if (_isClosed) return;
+    final now = DateTime.now();
+    final isPaused = _pausedUntil?.isAfter(now) ?? false;
+    if (_role != null && !isPaused && (!_isReconciled || _recheckPending) && _reconciliation == null) {
+      _reconciliation = _reconcile().whenComplete(() {
+        _reconciliation = null;
+        _schedule();
+      });
+    }
+    while (_role != null && _running.length < _concurrency) {
+      final (id, transfer) = _next(now, isPaused: isPaused) ?? (null, null);
+      if (id == null || transfer == null) break;
+      _running[id] = _run(id, transfer).whenComplete(() {
+        _running.remove(id);
+        _schedule();
+      });
+    }
+    _setTimer(now);
+    _updateStatus();
+  }
+
+  /// What someone waits for, then what only this device has, then the newest files.
+  (UuidValue, Future<void> Function(UuidValue id))? _next(DateTime now, {required bool isPaused}) {
+    bool isFree(UuidValue id) => !_running.containsKey(id);
+    for (final id in _requests.keys) {
+      if (isFree(id)) return (id, _download);
+    }
+    if (isPaused) return null;
+    bool isDue(UuidValue id) => isFree(id) && !(_failures[id]?.retryAt?.isAfter(now) ?? false);
+    if (_role.canWrite) {
+      for (final id in _pendingUploads) {
+        if (isDue(id)) return (id, _upload);
+      }
+    }
+    UuidValue? newest;
+    for (final id in _downloads) {
+      if (isDue(id) && (newest == null || id.uuid.compareTo(newest.uuid) > 0)) newest = id;
+    }
+    return newest == null ? null : (newest, _download);
+  }
+
+  /// Unconfirmed copies, including those waiting for write access.
+  Iterable<UuidValue> get _pendingUploads {
+    // When membership is revoked sync hides the rows. The pending markers
+    // still identify committed bytes that must survive until a re-grant.
+    final ids = _role == null ? _store.pending : _rows.keys;
+    return ids.where(
+      (id) => (_store.pending.contains(id) || _store.isAdded(id)) && _store.has(id) && !_broken.contains(id),
+    );
+  }
+
+  Iterable<UuidValue> get _downloads => !_eagerDownloads
+      ? const <UuidValue>[]
+      : _rows.values.where((row) => row.uploadedAt != null && !_store.has(row.id!)).map((row) => row.id!);
+
+  Iterable<UuidValue> get _lost =>
+      _store.pending.where((id) => _rows.containsKey(id) && (!_store.has(id) || _broken.contains(id)));
+
+  Future<void> _run(UuidValue id, Future<void> Function(UuidValue id) transfer) async {
+    try {
+      await transfer(id);
+      _failures.remove(id);
+      _disconnections = 0;
+      _pausedUntil = null;
+      if (_store.has(id)) _requests.remove(id)?.complete();
+    } on _Closed {
+      // Goes on at the next start.
+    } on Object catch (error) {
+      if (_isClosed) return;
+      if (_isDisconnection(error)) {
+        _pause();
+      } else {
+        final failure = _failures[id] ??= _Failure();
+        failure
+          ..error = error
+          ..count += 1
+          ..retryAt = DateTime.now().add(_delays.after(failure.count));
+      }
+      _requests.remove(id)?.completeError(FileNotAvailableException(id, error));
+    }
+  }
+
+  /// Whether an error has nothing to do with the file it came with, so that others would fail too.
+  static bool _isDisconnection(Object error) => switch (error) {
+    OfflineFilesException() || FileSystemException() || _WrongBytes() => false,
+    ServerpodClientUnauthorized() => true,
+    ServerpodClientHttpException() => false,
+    _ => true,
+  };
+
+  void _pause() {
+    // Transfers that ran at the same time fail together, which counts once.
+    if (_pausedUntil?.isAfter(DateTime.now()) ?? false) return;
+    _pausedUntil = DateTime.now().add(_delays.after(++_disconnections));
+  }
+
+  /// Asks which of the files on the device the server has. `uploadedAt` does not tell for sure, as a
+  /// device can write it as well, and a confirmation may not have arrived.
+  Future<void> _reconcile() async {
+    _recheckPending = false;
+    final ids = {
+      for (final id in _isReconciled ? _store.pending : _store.stored)
+        if (_rows.containsKey(id)) id,
+    };
+    try {
+      final confirmed = ids.isEmpty ? <UuidValue>{} : await _unlessClosed(_transport.confirmed(ids));
+      for (final id in ids) {
+        if (_isClosed) return;
+        // One added in the meantime is not in the answer, and is uploaded anyway.
+        if (confirmed.contains(id)) {
+          await _store.markConfirmed(id);
+        } else if (!_store.pending.contains(id)) {
+          await _store.markPending(id);
+        }
+      }
+      _isReconciled = true;
+    } on _Closed {
+      return;
+    } on Object {
+      _recheckPending = true;
+      _pause();
+    }
+  }
+
+  Future<void> _upload(UuidValue id) async {
+    if (_store.isAdded(id)) await _store.markPending(id);
+    final row = _rows[id];
+    if (row == null) return;
+    final bytes = await _store.read(id);
+    // Noted as lost from now on.
+    if (bytes == null) return;
+    if (bytes.length != row.byteSize) {
+      _broken.add(id);
+      return;
+    }
+    // A retry can run between the membership sync and the application's wake.
+    if (space != _userId) {
+      await _refreshRole();
+      if (!_role.canWrite || _isClosed) return;
+    }
+    final upload = await _unlessClosed(_transport.createUpload(id));
+    if (upload.description case final description?) {
+      if (!_role.canWrite) return;
+      await _unlessClosed(_transport.upload(description, bytes));
+      if (!_role.canWrite) return;
+      try {
+        await _unlessClosed(_transport.confirmUpload(id));
+      } on OfflineFilesException catch (error) {
+        if (error.problem == OfflineFilesProblem.damaged && await _digestOf(bytes) != row.sha256) {
+          _broken.add(id);
+          return;
+        }
+        rethrow;
+      }
+    }
+    if (_isClosed) return;
+    await _store.markConfirmed(id);
+  }
+
+  Future<void> _download(UuidValue id) async {
+    final download = await _unlessClosed(_transport.createDownload(id));
+    // The row says what is expected, and the server if that has not arrived.
+    final byteSize = _rows[id]?.byteSize ?? download.byteSize;
+    final digest = _rows[id]?.sha256 ?? download.sha256;
+    final part = _store.newPart(id);
+    final chunks = StreamIterator(_transport.download(download.url));
+    try {
+      final sink = await part.open(mode: FileMode.writeOnly);
+      try {
+        final result = _DigestSink();
+        final hash = sha256.startChunkedConversion(result);
+        var length = 0;
+        while (await _unlessClosed(chunks.moveNext())) {
+          length += chunks.current.length;
+          if (length > byteSize) throw const _WrongBytes();
+          hash.add(chunks.current);
+          await sink.writeFrom(chunks.current);
+        }
+        hash.close();
+        if (length != byteSize || '${result.digest}' != digest) throw const _WrongBytes();
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (_isClosed) throw const _Closed();
+      if (_role == null) return;
+      await _store.keep(id, part);
+    } finally {
+      // Does not wait for a server that does not answer.
+      unawaited(chunks.cancel().then((_) {}, onError: (_) {}));
+      if (part.existsSync()) await part.delete();
+    }
+  }
+
+  /// The result of [action], or [_Closed] as soon as the files are closed.
+  Future<T> _unlessClosed<T>(Future<T> action) => Future.any([action, _closing.future]);
+
+  /// For the first thing that waits after a failure.
+  void _setTimer(DateTime now) {
+    _timer?.cancel();
+    final paused = _pausedUntil;
+    final next = paused != null && paused.isAfter(now)
+        ? paused
+        : [for (final failure in _failures.values) ?failure.retryAt]
+              .where((time) => time.isAfter(now))
+              .fold<DateTime?>(null, (first, time) => first == null || time.isBefore(first) ? time : first);
+    _timer = next == null ? null : Timer(next.difference(now) + const Duration(milliseconds: 1), _schedule);
+  }
+
+  void _updateStatus() {
+    final pending = _pendingUploads.toSet();
+    final uploads = _role.canWrite ? pending : const <UuidValue>{};
+    final status = OfflineFilesStatus(
+      uploads: uploads.length,
+      blockedUploads: _role.canWrite ? 0 : pending.length,
+      downloads: _downloads.length,
+      elsewhere: _rows.values
+          .where((row) => row.uploadedAt == null && !_store.has(row.id!) && !_store.pending.contains(row.id))
+          .length,
+      lost: _lost.toSet(),
+      problem: uploads
+          .map((id) => _failures[id]?.error)
+          .whereType<OfflineFilesException>()
+          .map((error) => error.problem)
+          .where(_isRefusal)
+          .firstOrNull,
+    );
+    if (status == _status) return;
+    _status = status;
+    _statusChanges.add(status);
+  }
+
+  /// Whether waiting alone does not help.
+  static bool _isRefusal(OfflineFilesProblem problem) => switch (problem) {
+    OfflineFilesProblem.accessDenied ||
+    OfflineFilesProblem.invalid ||
+    OfflineFilesProblem.tooLarge ||
+    OfflineFilesProblem.quotaExceeded => true,
+    _ => false,
+  };
+
+  /// In another isolate, to keep large files off the calling isolate.
+  static Future<String> _digestOf(Uint8List bytes) => Isolate.run(() => '${sha256.convert(bytes)}');
+}
+
+class _Failure {
+  Object? error;
+  int count = 0;
+  DateTime? retryAt;
+}
+
+class _DigestSink implements Sink<Digest> {
+  late final Digest digest;
+
+  @override
+  void add(Digest data) => digest = data;
+
+  @override
+  void close() {}
+}
+
+class _Closed implements Exception {
+  const _Closed();
+}
+
+/// What was downloaded is not the file.
+class _WrongBytes implements Exception {
+  const _WrongBytes();
+}

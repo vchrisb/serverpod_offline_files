@@ -1,0 +1,6 @@
+### A minimal application reference to an immutable file.
+class: Attachment
+table: attachment
+database: sync
+fields:
+  fileId: UuidValue

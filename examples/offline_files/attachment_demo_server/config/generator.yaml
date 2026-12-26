@@ -1,0 +1,9 @@
+type: server
+
+client_package_path: ../attachment_demo_client
+
+modules:
+  serverpod_offline_sync:
+    nickname: offline_sync
+  serverpod_offline_files:
+    nickname: offline_files

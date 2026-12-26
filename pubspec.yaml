@@ -1,0 +1,17 @@
+name: serverpod_offline_files_workspace
+publish_to: none
+
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+
+workspace:
+  - packages/serverpod_offline_files_client
+  - packages/serverpod_offline_files_server
+  - examples/offline_files/attachment_demo_client
+  - examples/offline_files/attachment_demo_flutter
+  - examples/offline_files/attachment_demo_server
+  - tests/serverpod_offline_files/serverpod_offline_files_test_client
+  - tests/serverpod_offline_files/serverpod_offline_files_test_server
+
+dev_dependencies:
+  flutter_lints: ^6.0.0

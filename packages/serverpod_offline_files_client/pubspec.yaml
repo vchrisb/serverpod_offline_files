@@ -1,0 +1,22 @@
+name: serverpod_offline_files_client
+description: Synchronizes files next to the rows of serverpod_offline_sync. The app's part.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '^3.12.2'
+
+resolution: workspace
+
+dependencies:
+  crypto: ^3.0.6
+  http: ^1.6.0
+  path: ^1.9.1
+  serverpod_client: 4.2.0
+  serverpod_database: 4.2.0
+  serverpod_offline_sync_client: 4.2.0
+  sqlite3: ^3.3.1
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.32.0

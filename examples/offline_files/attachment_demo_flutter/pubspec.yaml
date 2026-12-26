@@ -1,0 +1,30 @@
+name: attachment_demo
+description: Two devices of one account with attachments, to try serverpod_offline_files.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+  flutter: '>=3.50.2'
+
+resolution: workspace
+
+dependencies:
+  attachment_demo_client: ^0.1.0
+  file_selector: ^1.1.0
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
+  mime: ^2.1.0
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  serverpod_offline_files_client: ^0.1.0
+  serverpod_offline_sync_client: 4.2.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

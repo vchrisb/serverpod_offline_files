@@ -1,0 +1,6 @@
+### Where to get a file for a while, and what it has to be.
+class: OfflineFileDownload
+fields:
+  url: String
+  byteSize: int
+  sha256: String

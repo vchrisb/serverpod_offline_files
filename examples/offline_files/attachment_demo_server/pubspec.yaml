@@ -1,0 +1,25 @@
+name: attachment_demo_server
+description: Synchronizes the attachments of the demo.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+
+resolution: workspace
+
+dependencies:
+  serverpod: 4.2.0
+  serverpod_offline_files_server: ^0.1.0
+  serverpod_offline_sync_server: 4.2.0
+
+dev_dependencies:
+  lints: ^6.1.0
+
+serverpod:
+  # Can be started along with the server by `serverpod start`.
+  flutter_apps:
+    attachment_demo:
+      path: ../attachment_demo_flutter
+      displayName: "Attachment demo"
+      auto_launch: false

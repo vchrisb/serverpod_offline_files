@@ -1,0 +1,11 @@
+### A file, without its bytes. It never changes: another content is another file.
+class: OfflineFile
+table: offline_files_file
+database: sync
+fields:
+  contentType: String
+  byteSize: int
+  ### In lower-case hexadecimal.
+  sha256: String
+  ### When the server confirmed the bytes, or null before. Only a hint: a client can write it too.
+  uploadedAt: DateTime?

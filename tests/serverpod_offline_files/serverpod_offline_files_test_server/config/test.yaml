@@ -1,0 +1,24 @@
+apiServer:
+  port: 0
+  publicHost: localhost
+  publicPort: 0
+  publicScheme: http
+
+insightsServer:
+  port: 0
+  publicHost: localhost
+  publicPort: 0
+  publicScheme: http
+
+# An embedded PostgreSQL.
+database:
+  host: localhost
+  port: 9091
+  name: serverpod_offline_files_test
+  user: postgres
+  dataPath: .serverpod/test/pgdata
+
+sessionLogs:
+  persistentEnabled: false
+  consoleEnabled: true
+  consoleLogFormat: text

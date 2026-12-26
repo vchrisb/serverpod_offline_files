@@ -1,0 +1,20 @@
+enum: OfflineFilesProblem
+serialized: byName
+values:
+  ### The account may not do this in the space.
+  - accessDenied
+  ### The row of the file has not arrived at the server.
+  - notSynchronized
+  ### The row of the file is not one the server can accept.
+  - invalid
+  - tooLarge
+  ### The space has no room for the file.
+  - quotaExceeded
+  ### There is no reservation, or it has expired. Create the upload again.
+  - notReserved
+  ### The bytes have not arrived.
+  - notUploaded
+  ### Other bytes than announced have arrived. They are gone.
+  - damaged
+  ### The server does not have the file.
+  - notAvailable

@@ -1,0 +1,16 @@
+### Room for a file that is being uploaded, and what it has to be.
+class: OfflineFileReservation
+table: offline_files_reservation
+serverOnly: true
+fields:
+  spaceUuid: UuidValue
+  fileId: UuidValue
+  byteSize: int
+  sha256: String
+  expiresAt: DateTime
+indexes:
+  offline_files_reservation_file_idx:
+    fields: spaceUuid, fileId
+    unique: true
+  offline_files_reservation_expiry_idx:
+    fields: expiresAt

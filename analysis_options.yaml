@@ -1,0 +1,2 @@
+# For what is not in a package of its own, such as tool/.
+include: examples/offline_files/attachment_demo_flutter/analysis_options.yaml

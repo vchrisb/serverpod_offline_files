@@ -1,0 +1,145 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as path;
+import 'package:serverpod_client/serverpod_client.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+/// The files in a directory, each under its id. Next to a file added here lies an empty one that
+/// says so until the server has confirmed it:
+///
+/// * `<id>.added`: its row may not be committed yet. Without a row at the next start, the file is
+///   from a transaction that was rolled back.
+/// * `<id>.pending`: its row was seen. Such a file is never deleted, even if the row disappears.
+class FileStore {
+  FileStore._(this._directory, this._lock);
+
+  final Database _lock;
+
+  final Directory _directory;
+  final Set<UuidValue> _stored = {};
+  final Set<UuidValue> _added = {};
+  final Set<UuidValue> _pending = {};
+  var _parts = 0;
+
+  /// Hold a transaction on a separate, empty SQLite file for the store's lifetime.
+  /// Dart file locks alone allow multiple owners across isolates on Unix.
+  static Future<FileStore> open(Directory directory) async {
+    await directory.create(recursive: true);
+    final lock = sqlite3.open(path.join(await directory.resolveSymbolicLinks(), '.offline-files.lock'));
+    try {
+      // No data is committed. Keep SQLite's rollback journal out of the store.
+      lock.execute('PRAGMA journal_mode = MEMORY');
+      lock.execute('BEGIN EXCLUSIVE');
+      return FileStore._(directory, lock);
+    } on SqliteException catch (error) {
+      lock.close();
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        throw StateError('The offline files directory is already open: ${directory.path}');
+      }
+      rethrow;
+    }
+  }
+
+  void close() => _lock.close();
+
+  /// Recover only after taking ownership and reading the current database state.
+  Future<void> recover(Future<bool> Function(UuidValue id) hasRow) async {
+    await for (final entity in _directory.list()) {
+      if (entity is! File) continue;
+      final id = UuidValue.fromString(path.basenameWithoutExtension(entity.path));
+      switch (path.extension(entity.path)) {
+        case '' when id.isValid:
+          _stored.add(id);
+        case '.added' when id.isValid:
+          _added.add(id);
+        case '.pending' when id.isValid:
+          _pending.add(id);
+        case '.part':
+          await entity.delete();
+      }
+    }
+    for (final id in {..._added}) {
+      if (await hasRow(id)) {
+        await markPending(id);
+      } else {
+        await discard(id);
+      }
+    }
+  }
+
+  bool has(UuidValue id) => _stored.contains(id);
+
+  Set<UuidValue> get stored => _stored;
+
+  /// Added here with a row, and not confirmed by the server.
+  Set<UuidValue> get pending => _pending;
+
+  bool isAdded(UuidValue id) => _added.contains(id);
+
+  /// Writes a new file completely, before its row.
+  Future<void> add(UuidValue id, Uint8List bytes) async {
+    await _file(id, '.added').create();
+    _added.add(id);
+    final part = newPart(id);
+    try {
+      await part.writeAsBytes(bytes, flush: true);
+      await keep(id, part);
+    } on Object {
+      if (part.existsSync()) await part.delete();
+      await discard(id);
+      rethrow;
+    }
+  }
+
+  /// The bytes, or null if they have disappeared.
+  Future<Uint8List?> read(UuidValue id) async {
+    try {
+      return await _file(id).readAsBytes();
+    } on PathNotFoundException {
+      _stored.remove(id);
+      return null;
+    }
+  }
+
+  /// To write a file into, which becomes the one of [id] with [keep].
+  File newPart(UuidValue id) => _file(id, '.${_parts++}.part');
+
+  Future<void> keep(UuidValue id, File part) async {
+    await part.rename(_file(id).path);
+    _stored.add(id);
+  }
+
+  Future<void> markPending(UuidValue id) async {
+    if (_added.contains(id)) {
+      await _file(id, '.added').rename(_file(id, '.pending').path);
+      _added.remove(id);
+    } else {
+      await _file(id, '.pending').create();
+    }
+    _pending.add(id);
+  }
+
+  Future<void> markConfirmed(UuidValue id) async {
+    if (!_pending.contains(id)) return;
+    await _file(id, '.pending').delete();
+    _pending.remove(id);
+  }
+
+  /// Removes a file whose row was never committed.
+  Future<void> discard(UuidValue id) async {
+    if (!_added.contains(id)) return;
+    for (final extension in ['', '.added']) {
+      final file = _file(id, extension);
+      if (file.existsSync()) await file.delete();
+    }
+    _stored.remove(id);
+    _added.remove(id);
+  }
+
+  File _file(UuidValue id, [String extension = '']) => File(path.join(_directory.path, '${id.uuid}$extension'));
+}
+
+extension on UuidValue {
+  bool get isValid => Uuid.isValidUUID(fromString: uuid);
+}

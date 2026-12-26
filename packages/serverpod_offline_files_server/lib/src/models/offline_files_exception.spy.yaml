@@ -1,0 +1,3 @@
+exception: OfflineFilesException
+fields:
+  problem: OfflineFilesProblem

@@ -1,0 +1,22 @@
+### The bytes of a file that the server has checked. This decides, not what a client says.
+class: OfflineFileObject
+table: offline_files_object
+serverOnly: true
+fields:
+  spaceUuid: UuidValue
+  fileId: UuidValue
+  ### In the storage.
+  path: String
+  byteSize: int
+  sha256: String
+  verifiedAt: DateTime
+  ### Since when nothing refers to the file, or null.
+  unreferencedSince: DateTime?
+  ### The ID was retired under the space lock. Storage cleanup may still be pending.
+  deletionStartedAt: DateTime?
+  ### Storage deletion succeeded and these bytes no longer count against quota.
+  deletedAt: DateTime?
+indexes:
+  offline_files_object_file_idx:
+    fields: spaceUuid, fileId
+    unique: true

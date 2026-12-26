@@ -1,0 +1,54 @@
+import 'package:serverpod_client/serverpod_client.dart';
+import 'package:serverpod_offline_files_client/src/protocol/protocol.dart';
+
+/// What is still to be transferred.
+class OfflineFilesStatus {
+  const OfflineFilesStatus({
+    this.uploads = 0,
+    this.blockedUploads = 0,
+    this.downloads = 0,
+    this.elsewhere = 0,
+    this.lost = const {},
+    this.problem,
+  });
+
+  /// Unconfirmed local copies eligible for upload.
+  final int uploads;
+
+  /// Unconfirmed local copies waiting for write access. Keep these bytes.
+  final int blockedUploads;
+
+  /// Confirmed files still waiting for eager download. Zero in on-demand mode.
+  final int downloads;
+
+  /// Files that another device has not uploaded yet.
+  final int elsewhere;
+
+  /// Files that were added here and got lost before the server had them.
+  final Set<UuidValue> lost;
+
+  /// Why the server refuses an upload, if it does.
+  final OfflineFilesProblem? problem;
+
+  bool get isDone => uploads == 0 && blockedUploads == 0 && downloads == 0 && lost.isEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      other is OfflineFilesStatus &&
+      other.uploads == uploads &&
+      other.blockedUploads == blockedUploads &&
+      other.downloads == downloads &&
+      other.elsewhere == elsewhere &&
+      other.problem == problem &&
+      other.lost.length == lost.length &&
+      other.lost.containsAll(lost);
+
+  @override
+  int get hashCode =>
+      Object.hash(uploads, blockedUploads, downloads, elsewhere, problem, Object.hashAllUnordered(lost));
+
+  @override
+  String toString() =>
+      'OfflineFilesStatus(uploads: $uploads, blockedUploads: $blockedUploads, downloads: $downloads, elsewhere: $elsewhere, '
+      'lost: ${lost.length}, problem: $problem)';
+}

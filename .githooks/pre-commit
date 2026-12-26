@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+dart format . -o none --set-exit-if-changed
+flutter analyze
+dart tool/test.dart
