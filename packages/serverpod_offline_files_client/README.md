@@ -34,6 +34,10 @@ A second open of that directory throws `StateError`, including from another
 isolate. Await `files.close()` before reopening. Leave `.offline-files.lock`
 in place. Its presence alone does not mean the store is open.
 
+On iOS, use a directory of the app itself, not one shared through an app group.
+The store keeps its lock file locked while it is open, and iOS can end an app that
+is suspended while it holds a lock in a shared directory.
+
 ## Synchronize rows and files
 
 Use one sync call per database session, even with multiple spaces open.
