@@ -177,8 +177,9 @@ come first. A requested read can bypass a retry delay.
 
 * `client.offlineFiles.syncOnce(session)` refreshes all open stores on that
   client and session after a successful row exchange, including an empty one.
-* `syncContinuously` retries at startup and after forwarding each merge
-  callback for the affected space. The application owns the subscription
+* `syncContinuously` retries at startup. After forwarding each merge callback, it
+  retries in the affected space only what waits for a connection or for a missing
+  row on the server. Other failures keep their delay. The application owns the subscription
   and reconnects it. Neither method waits for all file transfers to finish.
 * Stores watch file rows and shared membership. A downgrade stops new
   uploads and can leave an in-flight upload for maintenance. Revocation

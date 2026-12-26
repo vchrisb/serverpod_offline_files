@@ -67,7 +67,7 @@ class OfflineFilesClient {
       onMergeSuccess: (event) async {
         await onMergeSuccess?.call(event);
         for (final store in stores) {
-          if (store.space == event.spaceUuid) store._retry();
+          if (store.space == event.spaceUuid) store._retryAfterMerge();
         }
       },
     );
@@ -370,13 +370,24 @@ class OfflineFiles {
   }
 
   void _retry() {
+    _fullUntil = null;
+    for (final failure in _failures.values) {
+      failure.retryAt = null;
+    }
+    _retryAfterMerge();
+  }
+
+  /// Tries at once only what an exchange of rows can help: there is a connection, and the server may have
+  /// a missing row now. In a busy space, all others would hardly ever wait.
+  void _retryAfterMerge() {
     if (_isClosed) return;
     // Another writer may have restored a missing server copy in the meantime.
     _recheckPending = _role == OfflineSyncSpaceRole.readOnly && _store.pending.isNotEmpty;
     _pausedUntil = null;
-    _fullUntil = null;
     for (final failure in _failures.values) {
-      failure.retryAt = null;
+      if (failure.error case OfflineFilesException(problem: OfflineFilesProblem.notSynchronized)) {
+        failure.retryAt = null;
+      }
     }
     _schedule();
   }

@@ -122,6 +122,48 @@ void main() {
     }
   });
 
+  test('changes of other rows do not retry a refused upload or a full device', () async {
+    final delays = RetryDelays(first: const Duration(minutes: 5));
+    await tablet.add(randomBytes(1000));
+    await tablet.finish();
+    final device = await FileDevice.open(account, port: server().port, delays: delays);
+    device.transport.onDownload = (_) => Stream.error(
+      FileSystemException('Full on purpose', '', OSError('No space left on device', Platform.isWindows ? 112 : 28)),
+    );
+    await device.add(randomBytes(testMaxFileSize + 1));
+    var merges = 0;
+    final running = device.device.client.offlineFiles.syncContinuously(
+      device.device.session,
+      onMergeSuccess: (_) => merges++,
+    );
+    try {
+      // The upload waited for its row before.
+      await device.until((status) => status.problem == OfflineFilesProblem.tooLarge && status.downloads == 1);
+      while (device.transport.count('createDownload') == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      device.transport.calls.clear();
+      for (var i = 0; i < 5; i++) {
+        final before = merges;
+        await Attachment.db.insertRow(tablet.device.session, Attachment(fileId: const Uuid().v7obj()));
+        await tablet.device.sync();
+        while (merges == before) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(device.transport.calls, isEmpty);
+      await device.files.wake();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(device.transport.count('createUpload'), 1);
+      expect(device.transport.count('createDownload'), 1);
+    } finally {
+      await running.cancel();
+      await running.done;
+    }
+  });
+
   test('continuous sync notices a promotion without a file row change', () async {
     final space = await server().call(share, (account, await server().newAccount()));
     await tablet.sync();
