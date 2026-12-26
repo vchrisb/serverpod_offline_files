@@ -883,6 +883,74 @@ void main() {
     expect(await endpoint.confirmed({file.id!}), isEmpty);
   });
 
+  group('A link made by the server', () {
+    late Uint8List bytes;
+    late OfflineFile file;
+
+    setUp(() async {
+      bytes = randomBytes();
+      file = await tablet.add(bytes);
+      await tablet.finish();
+    });
+
+    Future<List<int>> get(String url) async {
+      final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+      addTearDown(transport.close);
+      return transport.download(url).expand((chunk) => chunk).toList();
+    }
+
+    test('works without membership for as long as asked', () async {
+      final (short, _) = await server().call(linkFor, (account, file.id!, const Duration(seconds: 1)));
+      final (long, _) = await server().call(linkFor, (account, file.id!, const Duration(days: 7)));
+      final (usual, _) = await server().call(linkFor, (account, file.id!, null));
+      expect(await get(usual!), bytes);
+      // Longer than the default of the tests with S3 too.
+      await Future<void>.delayed(s3LinkDuration + const Duration(seconds: 1));
+      await expectLater(get(short!), throwsA(anything));
+      expect(await get(long!), bytes);
+    });
+
+    test('says what the file is and how to save it only if asked', () async {
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<(String?, String?)> headers(String? contentType, String? name) async {
+        final url = await server().call(describedLinkFor, (account, file.id!, contentType, name));
+        final response = await (await client.getUrl(Uri.parse(url))).close();
+        expect(response.statusCode, HttpStatus.ok);
+        expect(await response.expand((chunk) => chunk).toList(), bytes);
+        return (response.headers.contentType?.mimeType, response.headers.value('content-disposition'));
+      }
+
+      const attachment = "attachment; filename*=UTF-8''my%20photo.jpg";
+      expect(await headers('image/jpeg', null), ('image/jpeg', null));
+      expect(await headers('image/jpeg', 'my photo.jpg'), ('image/jpeg', attachment));
+      expect(await headers(null, 'my photo.jpg'), ('application/octet-stream', attachment));
+      // The links before have changed nothing about the file.
+      expect(await headers(null, null), ('application/octet-stream', null));
+    });
+
+    test('needs a positive duration', () async {
+      await expectLater(server().call(linkFor, (account, file.id!, Duration.zero)), throwsStateError);
+    });
+
+    test('is only made for a confirmed file of an existing space', () async {
+      final refused = (null, OfflineFilesProblem.notAvailable.name);
+      final other = await server().newAccount();
+      await (await open(other)).sync();
+      expect(await server().call(hasSpace, other), isTrue);
+      expect(await server().call(linkFor, (other, file.id!, null)), refused);
+
+      tablet.transport.isOffline = true;
+      final pending = await tablet.add(randomBytes());
+      await tablet.device.sync();
+      expect(await server().call(linkFor, (account, pending.id!, null)), refused);
+
+      await server().call(deleteSpace, account);
+      expect(await server().call(objectsOf, account), [file.id]);
+      expect(await server().call(linkFor, (account, file.id!, null)), refused);
+    });
+  });
+
   test('Without a valid sign-in, transfers wait and the files stay', () async {
     final bytes = randomBytes();
     final file = await tablet.add(bytes);

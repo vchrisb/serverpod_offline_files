@@ -39,6 +39,26 @@ Future<void> expireReservations(Session session, UuidValue account) => OfflineFi
 Future<void> expireLinks(Session session, void _) =>
     session.db.unsafeExecute('UPDATE "serverpod_cloud_storage_direct_download" SET "expiration" = \'2020-01-01\'');
 
+/// A link for someone who is not a member, or the name of the problem.
+Future<(String? url, String? problem)> linkFor(Session session, (UuidValue, UuidValue, Duration?) file) async {
+  try {
+    final download = await createOfflineFileDownload(session, file.$1, file.$2, expiresIn: file.$3);
+    return (download.url, null);
+  } on OfflineFilesException catch (error) {
+    return (null, error.problem.name);
+  }
+}
+
+/// A link that says what the file is and how to save it.
+Future<String> describedLinkFor(Session session, (UuidValue, UuidValue, String?, String?) file) async =>
+    (await createOfflineFileDownload(
+      session,
+      file.$1,
+      file.$2,
+      contentType: file.$3,
+      downloadFileName: file.$4,
+    )).url;
+
 /// What a server does that crashes right after the storage has verified an upload.
 Future<bool> verifyOnly(Session session, FileOfSpace file) =>
     _storage(session).verifyUpload(session: session, path: _path(file.$1, file.$2));

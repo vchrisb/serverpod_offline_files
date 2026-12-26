@@ -213,14 +213,23 @@ SELECT (
   });
 
   /// Returns a link to download a file, with its size and digest.
-  Future<OfflineFileDownload> createDownload(UuidValue fileId) async {
+  Future<OfflineFileDownload> createDownload(
+    UuidValue fileId, {
+    Duration? expiresIn,
+    String? contentType,
+    String? downloadFileName,
+  }) async {
     final object = await _object(fileId);
     if (object == null) throw OfflineFilesException(problem: OfflineFilesProblem.notAvailable);
     try {
       final url = await _storage.temporaryDownloadUrl(
         session: _session,
         path: object.path,
-        options: TemporaryDownloadUrlOptions(expirationDuration: _config.linkDuration),
+        options: TemporaryDownloadUrlOptions(
+          expirationDuration: expiresIn ?? _config.linkDuration,
+          contentType: contentType,
+          downloadFileName: downloadFileName,
+        ),
       );
       return OfflineFileDownload(url: '$url', byteSize: object.byteSize, sha256: object.sha256);
     } on CloudStorageFileNotFoundException {

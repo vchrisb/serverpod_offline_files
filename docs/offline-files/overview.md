@@ -77,6 +77,10 @@ The defaults are 10 MiB per file, 2 GiB per space and three concurrent
 transfers per store. Upload and server verification can each hold a whole
 file in memory. An interrupted transfer starts again from the beginning.
 
+Sharing works by space. For a single file, or for the public, the server can
+[make a link](../../packages/serverpod_offline_files_server/README.md#share-outside-a-space).
+The application decides who gets it.
+
 The module provides no browser storage, OS background transfer service,
 in-place file editing or automatic eviction. By default, removing the last
 known reference leaves the object in storage and counting toward quota.

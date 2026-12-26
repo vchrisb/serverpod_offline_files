@@ -73,6 +73,12 @@ storage, whose default ID is `private`.
 | `createDownload(fileId)` | Read | `OfflineFileDownload` with a temporary `url`, `byteSize` and `sha256` from the object |
 | `confirmed(fileIds)` | Read | The subset of the supplied UUIDs with object records in this space. The client batches sets of at most 500 |
 
+Trusted server code can also call `createOfflineFileDownload(session, space, fileId)`.
+It returns what `createDownload` does, without checking membership, and takes the
+lifetime of the link as `expiresIn`. `contentType` and `downloadFileName` set the
+response headers of that link. No endpoint of the module exposes it. See
+[sharing outside a space](../../packages/serverpod_offline_files_server/README.md#share-outside-a-space).
+
 ## Local commit and recovery
 
 The [file store](../../packages/serverpod_offline_files_client/lib/src/files/file_store.dart)

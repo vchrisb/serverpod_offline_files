@@ -5,6 +5,7 @@ export 'src/business/offline_files.dart' show OfflineFilesSession, OfflineFilesS
 export 'src/business/offline_files_config.dart';
 export 'src/business/offline_files_deletion.dart';
 export 'src/business/offline_files_maintenance.dart';
+export 'src/business/offline_files_sharing.dart';
 export 'src/endpoints/offline_files_endpoint.dart';
 export 'src/generated/endpoints.dart';
 export 'src/generated/protocol.dart';

@@ -49,6 +49,42 @@ space. Downloads and confirmation queries require membership. Creating and
 confirming uploads require write access. A verified storage object is the
 source of truth for availability. The synced `uploadedAt` field is a hint.
 
+## Share outside a space
+
+To give a file to someone who is not a member, or to the public, call
+`createOfflineFileDownload` on the server. **It checks no access.** Decide
+first whether the caller may have the file, and never expose it as an endpoint
+that takes any space and file ID.
+
+```dart
+final download = await createOfflineFileDownload(
+  session,
+  space,
+  fileId,
+  expiresIn: const Duration(days: 1),
+);
+```
+
+`expiresIn` defaults to `linkDuration`. The storage may limit it: S3 accepts at
+most 7 days. Anyone with `download.url` can use it until then, and it cannot be
+revoked. It throws `OfflineFilesException` with `notAvailable` if the file is
+not confirmed or retired, or the space is deleted.
+
+For a share that lasts longer or can be revoked, keep a table of tokens in the
+application. Give out a URL of your own server, check the token on each visit
+and redirect to a fresh, short link. If you use cleanup, return the shared file
+IDs from `references` too, or their files can be deleted.
+
+By default the file is served as `application/octet-stream` and without a name.
+Two optional parameters change that for one link:
+
+* `contentType`, such as `image/jpeg`, lets a browser show the file. The type in
+  the file's row is only what the uploader claims. Pass only types that are safe
+  to show. HTML and SVG can run scripts on the domain that serves them, with
+  database storage that of your API.
+* `downloadFileName` makes a browser save the file under that name, also with a
+  `contentType`.
+
 ## Retention and quota
 
 Schedule `maintainOfflineFiles(session)` daily to settle expired reservations.
