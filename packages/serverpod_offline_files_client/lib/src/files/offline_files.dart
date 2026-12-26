@@ -426,7 +426,8 @@ class OfflineFiles {
     _updateStatus();
   }
 
-  /// What someone waits for, then what only this device has, then the newest files.
+  /// What someone waits for, then what only this device has, then the newest files. Of the last two,
+  /// those that failed less often come first, so that a few that always fail do not hold up the others.
   (UuidValue, Future<void> Function(UuidValue id))? _next(DateTime now, {required bool isPaused}) {
     bool isFree(UuidValue id) => !_running.containsKey(id);
     for (final id in _requests.keys) {
@@ -435,16 +436,24 @@ class OfflineFiles {
     if (isPaused) return null;
     bool isDue(UuidValue id) => isFree(id) && !(_failures[id]?.retryAt?.isAfter(now) ?? false);
     if (_role.canWrite) {
+      UuidValue? next;
       for (final id in _pendingUploads) {
-        if (isDue(id)) return (id, _upload);
+        if (isDue(id) && (next == null || _attempts(id) < _attempts(next))) next = id;
+        if (next != null && _attempts(next) == 0) break;
       }
+      if (next != null) return (next, _upload);
     }
-    UuidValue? newest;
+    UuidValue? next;
     for (final id in _downloads) {
-      if (isDue(id) && (newest == null || id.uuid.compareTo(newest.uuid) > 0)) newest = id;
+      if (!isDue(id)) continue;
+      final order = next == null ? -1 : _attempts(id).compareTo(_attempts(next));
+      if (order < 0 || order == 0 && id.uuid.compareTo(next!.uuid) > 0) next = id;
     }
-    return newest == null ? null : (newest, _download);
+    return next == null ? null : (next, _download);
   }
+
+  /// How often the transfer of a file failed in a row, for whatever reason.
+  int _attempts(UuidValue id) => _failures[id]?.attempts ?? 0;
 
   /// Unconfirmed copies, including those waiting for write access.
   Iterable<UuidValue> get _pendingUploads {
@@ -475,10 +484,11 @@ class OfflineFiles {
       // Goes on at the next start.
     } on Object catch (error) {
       if (_isClosed) return;
+      final failure = _failures[id] ??= _Failure();
+      failure.attempts += 1;
       if (_isDisconnection(error)) {
         _pause();
       } else {
-        final failure = _failures[id] ??= _Failure();
         failure
           ..error = error
           ..count += 1
@@ -490,7 +500,7 @@ class OfflineFiles {
 
   /// Whether an error has nothing to do with the file it came with, so that others would fail too.
   static bool _isDisconnection(Object error) => switch (error) {
-    OfflineFilesException() || FileSystemException() || _WrongBytes() => false,
+    OfflineFilesException() || FileSystemException() || HttpException() || _WrongBytes() => false,
     ServerpodClientUnauthorized() => true,
     ServerpodClientHttpException() => false,
     _ => true,
@@ -652,8 +662,14 @@ class OfflineFiles {
 }
 
 class _Failure {
+  /// The last one of the file's own.
   Object? error;
+
+  /// How often it failed for a reason of its own.
   int count = 0;
+
+  /// The same, with the times that the server could not be reached.
+  int attempts = 0;
   DateTime? retryAt;
 }
 

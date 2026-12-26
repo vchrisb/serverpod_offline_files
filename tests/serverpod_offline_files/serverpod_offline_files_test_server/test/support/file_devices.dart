@@ -89,6 +89,9 @@ class TestTransport(ServerpodClientShared client, {UuidValue? space}) implements
   Future<void> Function(Future<void> Function() confirm)? onConfirm;
   Stream<List<int>> Function(Stream<List<int>> bytes)? onDownload;
 
+  /// Files whose confirmation always takes too long.
+  final Set<UuidValue> tooSlow = {};
+
   int count(String call) => calls.where((entry) => entry.$1 == call).length;
 
   Future<void> _check() async {
@@ -113,6 +116,7 @@ class TestTransport(ServerpodClientShared client, {UuidValue? space}) implements
   Future<void> confirmUpload(UuidValue fileId) async {
     calls.add(('confirmUpload', fileId));
     await _check();
+    if (tooSlow.contains(fileId)) throw TimeoutException('Too slow on purpose');
     Future<void> confirm() => _transport.confirmUpload(fileId);
     await (onConfirm == null ? confirm() : onConfirm!(confirm));
   }

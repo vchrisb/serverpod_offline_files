@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show HttpException;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -19,7 +20,8 @@ abstract interface class OfflineFilesTransport {
   /// Asks for a link to download a file, and what to expect there.
   Future<OfflineFileDownload> createDownload(UuidValue fileId);
 
-  /// The bytes at [url]. Throws if there is an error or a long silence.
+  /// The bytes at [url]. Throws if there is an error or a long silence. An [HttpException] means that
+  /// the storage answered and refused this file, so that others are still tried.
   Stream<List<int>> download(String url);
 
   /// Which of [fileIds] the server has.
@@ -78,7 +80,7 @@ class ServerpodOfflineFilesTransport implements OfflineFilesTransport {
     final response = await _http.send(http.Request('GET', uri)).timeout(timeout);
     if (response.statusCode != 200) {
       // Without the query, which has the key.
-      throw http.ClientException('Status ${response.statusCode}', uri.replace(query: ''));
+      throw HttpException('Status ${response.statusCode}', uri: uri.replace(query: ''));
     }
     yield* response.stream.timeout(timeout);
   }

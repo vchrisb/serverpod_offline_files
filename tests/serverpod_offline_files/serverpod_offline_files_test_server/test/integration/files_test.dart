@@ -712,6 +712,30 @@ void main() {
       expect(await server().call(objectsOf, account), [file.id]);
     });
 
+    test('that always takes too long does not hold up the others', () async {
+      tablet.transport.isOffline = true;
+      for (var i = 0; i < 6; i++) {
+        await tablet.add(randomBytes(1000));
+      }
+      final transport = TestTransport(tablet.device.client);
+      final rows = await OfflineFile.db.find(tablet.device.session);
+      // As many as there are transfers at once.
+      transport.tooSlow.addAll([for (final row in rows.take(3)) row.id!]);
+      await tablet.device.sync();
+      await tablet.files.close();
+      final files = await tablet.device.client.offlineFiles.open(
+        tablet.device.session,
+        userId: account,
+        transport: transport,
+        directory: tablet.directory,
+        // Longer than the calls, so that all have failed before the next attempt.
+        delays: RetryDelays(first: const Duration(seconds: 1), longest: const Duration(seconds: 1)),
+      );
+      addTearDown(files.close);
+      await files.statusChanges.firstWhere((s) => s.uploads == 3).timeout(const Duration(seconds: 10));
+      expect(await server().call(objectsOf, account), unorderedEquals([for (final row in rows.skip(3)) row.id]));
+    });
+
     test('whose bytes got lost is reported', () async {
       tablet.transport.isOffline = true;
       final gone = await tablet.add(randomBytes());

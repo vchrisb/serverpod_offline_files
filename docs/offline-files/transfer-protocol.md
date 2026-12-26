@@ -169,7 +169,8 @@ at the final path. A retry starts at byte zero.
 [The client](../../packages/serverpod_offline_files_client/lib/src/files/offline_files.dart)
 runs up to three transfers per store by default, one per file. Requested
 reads come first, then eligible uploads, then eager downloads by descending
-file UUID. A requested read can bypass a retry delay.
+file UUID. Among uploads and among eager downloads, files that failed less often
+come first. A requested read can bypass a retry delay.
 
 * `client.offlineFiles.syncOnce(session)` refreshes all open stores on that
   client and session after a successful row exchange, including an empty one.
@@ -204,7 +205,8 @@ with `accessDenied`.
 | `quotaExceeded` | The space lacks capacity. Check reservations and retained objects |
 
 A connection or authentication failure pauses automatic transfers together.
-File-specific failures delay that file. Backoff starts with a two-second
+File-specific failures, including an HTTP error from the storage on download,
+delay that file. Backoff starts with a two-second
 ceiling, doubles up to five minutes and uses jitter between half and all of
 the ceiling. The [default transport](../../packages/serverpod_offline_files_client/lib/src/files/offline_files_transport.dart)
 allows 30 seconds for ordinary calls and download inactivity, 60 seconds for
