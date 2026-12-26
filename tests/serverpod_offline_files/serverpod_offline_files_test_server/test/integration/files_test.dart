@@ -1042,6 +1042,28 @@ void main() {
       expect(phone.transport.count('createDownload'), 1);
     });
 
+    test('leaves nothing in memory for each chunk', () async {
+      const chunks = 50000;
+      final content = Uint8List(chunks);
+      final id = (await tablet.add(content)).id!;
+      await tablet.finish();
+      await phone.device.sync();
+      phone.transport.onDownload = (_) => Stream.fromIterable(Iterable.generate(chunks, (_) => const [0]));
+      Future<int> memoryAfter(int times) async {
+        for (var i = 0; i < times; i++) {
+          final copy = phone.fileOf(id);
+          if (copy.existsSync()) await copy.delete();
+          expect(await phone.files.read(id), content);
+        }
+        return ProcessInfo.currentRss;
+      }
+
+      // The first ones let the heap grow to what it needs.
+      final before = await memoryAfter(2);
+      // It was more than 100 MB when each chunk left something.
+      expect(await memoryAfter(4) - before, lessThan(50 * 1024 * 1024));
+    });
+
     test('ends with the files', () async {
       final hangs = Completer<void>();
       phone.transport.onDownload = (_) async* {

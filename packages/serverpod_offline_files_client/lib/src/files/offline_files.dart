@@ -111,7 +111,6 @@ class OfflineFilesClient {
         delays: delays ?? RetryDelays(),
       ).._rows = rows;
       opened = files;
-      files._closing.future.ignore();
       files._rowsSubscription = session.db
           .watch<OfflineFile>(where: OfflineFile.t.spaceEquals(owner))
           .asyncMap(files._withRole)
@@ -238,7 +237,10 @@ class OfflineFiles {
   Timer? _timer;
   StreamSubscription<List<OfflineFile>>? _rowsSubscription;
   StreamSubscription<OfflineSyncSpaceRole?>? _membership;
-  final Completer<Never> _closing = Completer();
+  bool _isClosed = false;
+
+  /// Ends what waits for the server at the moment.
+  final Set<void Function()> _waits = {};
   final StreamController<OfflineFilesStatus> _statusChanges = StreamController.broadcast();
   OfflineFilesStatus _status = const OfflineFilesStatus();
 
@@ -247,8 +249,6 @@ class OfflineFiles {
 
   /// Each change of [status], without the current one.
   Stream<OfflineFilesStatus> get statusChanges => _statusChanges.stream;
-
-  bool get _isClosed => _closing.isCompleted;
 
   /// Whether [read] needs no connection.
   bool isOnDevice(UuidValue id) => _store.has(id) && !_broken.contains(id);
@@ -409,7 +409,11 @@ class OfflineFiles {
   Future<void> _close() async {
     try {
       _stores.remove(this);
-      _closing.completeError(const _Closed());
+      _isClosed = true;
+      for (final end in _waits) {
+        end();
+      }
+      _waits.clear();
       _timer?.cancel();
       _transport.close();
       await _membership?.cancel();
@@ -711,7 +715,23 @@ class OfflineFiles {
   }
 
   /// The result of [action], or [_Closed] as soon as the files are closed.
-  Future<T> _unlessClosed<T>(Future<T> action) => Future.any([action, _closing.future]);
+  ///
+  /// *Why not `Future.any` with a future for the end:* that would keep something of each action, such as
+  /// of each chunk of a download, for as long as the files are open.
+  Future<T> _unlessClosed<T>(Future<T> action) {
+    final result = Completer<T>();
+    void end() => result.completeError(const _Closed());
+    _isClosed ? end() : _waits.add(end);
+    action.then<void>(
+      (value) {
+        if (_waits.remove(end)) result.complete(value);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (_waits.remove(end)) result.completeError(error, stackTrace);
+      },
+    );
+    return result.future;
+  }
 
   /// For the first thing that waits after a failure.
   void _setTimer(DateTime now) {
