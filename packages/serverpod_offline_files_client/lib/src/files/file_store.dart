@@ -41,6 +41,7 @@ class FileStore {
     }
   }
 
+  /// Releases the directory, so that another store can open it.
   void close() => _lock.close();
 
   /// Recover only after taking ownership and reading the current database state.
@@ -68,13 +69,16 @@ class FileStore {
     }
   }
 
+  /// Whether the bytes of [id] are here.
   bool has(UuidValue id) => _stored.contains(id);
 
+  /// The files whose bytes are here.
   Set<UuidValue> get stored => _stored;
 
   /// Added here with a row, and not confirmed by the server.
   Set<UuidValue> get pending => _pending;
 
+  /// Whether [id] was added here, and its row not seen yet.
   bool isAdded(UuidValue id) => _added.contains(id);
 
   /// Writes a new file completely, before its row.
@@ -105,11 +109,13 @@ class FileStore {
   /// To write a file into, which becomes the one of [id] with [keep].
   File newPart(UuidValue id) => _file(id, '.${_parts++}.part');
 
+  /// Makes [part], once completely written, the file of [id].
   Future<void> keep(UuidValue id, File part) async {
     await part.rename(_file(id).path);
     _stored.add(id);
   }
 
+  /// Notes that the row of [id] is committed, but the server has not confirmed the file.
   Future<void> markPending(UuidValue id) async {
     if (_added.contains(id)) {
       await _file(id, '.added').rename(_file(id, '.pending').path);
@@ -120,6 +126,7 @@ class FileStore {
     _pending.add(id);
   }
 
+  /// Notes that the server has the file of [id].
   Future<void> markConfirmed(UuidValue id) async {
     if (!_pending.contains(id)) return;
     await _file(id, '.pending').delete();

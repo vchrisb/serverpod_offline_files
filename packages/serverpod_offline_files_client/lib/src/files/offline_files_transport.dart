@@ -7,13 +7,16 @@ import 'package:serverpod_offline_files_client/src/protocol/protocol.dart';
 
 /// The way to the server. Tests replace it to let it fail.
 abstract interface class OfflineFilesTransport {
+  /// Asks where to upload a file. Without a description, the server has it already.
   Future<OfflineFileUpload> createUpload(UuidValue fileId);
 
   /// Its end says nothing about success: only [confirmUpload] does.
   Future<void> upload(String description, Uint8List bytes);
 
+  /// Has the server check the uploaded bytes. The file is only safe once this has returned.
   Future<void> confirmUpload(UuidValue fileId);
 
+  /// Asks for a link to download a file, and what to expect there.
   Future<OfflineFileDownload> createDownload(UuidValue fileId);
 
   /// The bytes at [url]. Throws if there is an error or a long silence.
@@ -26,7 +29,9 @@ abstract interface class OfflineFilesTransport {
   void close();
 }
 
+/// Transfers files through the module's endpoint and the links it hands out.
 class ServerpodOfflineFilesTransport implements OfflineFilesTransport {
+  /// For the files of [space], through the connection and authentication of [client].
   ServerpodOfflineFilesTransport(
     ServerpodClientShared client, {
     this.space,
@@ -34,6 +39,7 @@ class ServerpodOfflineFilesTransport implements OfflineFilesTransport {
     this.slowestUpload = 16 * 1024,
   }) : _endpoint = Caller(client).offlineFiles;
 
+  /// The space of the files, or null for the account's own.
   final UuidValue? space;
 
   /// For a call, and for a silence during a download.

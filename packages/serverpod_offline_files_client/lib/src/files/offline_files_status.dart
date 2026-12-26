@@ -3,6 +3,7 @@ import 'package:serverpod_offline_files_client/src/protocol/protocol.dart';
 
 /// What is still to be transferred.
 class OfflineFilesStatus {
+  /// By default, with nothing left to transfer.
   const OfflineFilesStatus({
     this.uploads = 0,
     this.blockedUploads = 0,
@@ -30,6 +31,7 @@ class OfflineFilesStatus {
   /// Why the server refuses an upload, if it does.
   final OfflineFilesProblem? problem;
 
+  /// Whether this device has nothing left to transfer and has lost nothing. Ignores [elsewhere].
   bool get isDone => uploads == 0 && blockedUploads == 0 && downloads == 0 && lost.isEmpty;
 
   @override

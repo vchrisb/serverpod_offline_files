@@ -16,6 +16,7 @@ class OfflineFilesEndpoint extends Endpoint {
   Future<void> confirmUpload(Session session, UuidValue fileId, {UuidValue? space}) =>
       session.offlineFiles.confirmUpload(fileId, space: space);
 
+  /// Returns a link to download a file, with its size and digest.
   Future<OfflineFileDownload> createDownload(Session session, UuidValue fileId, {UuidValue? space}) =>
       session.offlineFiles.createDownload(fileId, space: space);
 

@@ -5,7 +5,9 @@ import 'package:serverpod/serverpod.dart';
 typedef OfflineFileReferences =
     Future<Set<UuidValue>> Function(Session session, UuidValue space, Transaction transaction);
 
+/// The limits, the storage and the reference lookup of the module.
 class OfflineFilesConfig {
+  /// The defaults suit small attachments in the private storage.
   const OfflineFilesConfig({
     this.maxFileSize = 10 * 1024 * 1024,
     this.maxSpaceSize = 2 * 1024 * 1024 * 1024,
@@ -36,6 +38,7 @@ class OfflineFilesConfig {
 
 final _configs = Expando<OfflineFilesConfig>('offlineFiles');
 
+/// Configures the module on a server.
 extension OfflineFilesConfiguration on Serverpod {
   /// Call it before the server starts, to change the limits.
   void configureOfflineFiles(OfflineFilesConfig config) {
@@ -57,5 +60,6 @@ extension OfflineFilesConfiguration on Serverpod {
     _configs[this] = config;
   }
 
+  /// What [configureOfflineFiles] has set, or the defaults.
   OfflineFilesConfig get offlineFilesConfig => _configs[this] ?? const OfflineFilesConfig();
 }

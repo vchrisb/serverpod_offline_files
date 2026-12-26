@@ -8,14 +8,18 @@ import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart
 
 /// File operations for the current request.
 extension OfflineFilesSessionExtension on Session {
+  /// The offline files, as the authenticated user of this session may use them.
   OfflineFilesSession get offlineFiles => OfflineFilesSession(this);
 }
 
 /// Checks the authenticated user's permissions for every operation.
 class OfflineFilesSession {
+  /// Use `session.offlineFiles` instead.
   OfflineFilesSession(this._session);
 
   final Session _session;
+
+  /// How many ids [confirmed] takes at most.
   static const maxConfirmed = 500;
 
   /// Keeps room for a file and says where to upload it.
@@ -26,6 +30,7 @@ class OfflineFilesSession {
   Future<void> confirmUpload(UuidValue fileId, {UuidValue? space}) async =>
       (await _files(space, write: true)).confirmUpload(fileId);
 
+  /// Returns a link to download a file, with its size and digest.
   Future<OfflineFileDownload> createDownload(UuidValue fileId, {UuidValue? space}) async =>
       (await _files(space)).createDownload(fileId);
 
@@ -54,10 +59,15 @@ class OfflineFilesSession {
 /// take the last room, nor confirm and remove a file at once. The storage is never waited for in
 /// one, but to remove bytes that are wrong.
 class OfflineFiles {
+  /// Does not check the access of [user] to [space]. `session.offlineFiles` does.
   OfflineFiles(this._session, {required this.user, required this.space});
 
   final Session _session;
+
+  /// The user on whose behalf rows are written.
   final UuidValue user;
+
+  /// The space of the files.
   final UuidValue space;
 
   /// For work of the server itself. A space may always act in itself.
@@ -70,6 +80,7 @@ class OfflineFiles {
 
   String _path(UuidValue fileId) => '${space.uuid}/${fileId.uuid}';
 
+  /// Keeps room for a file and says where to upload it. Without a description, it is there already.
   Future<OfflineFileUpload> createUpload(UuidValue fileId) async {
     final reservation = await _locked((transaction) => _reserve(fileId, transaction));
     if (reservation == null) return OfflineFileUpload();
@@ -201,6 +212,7 @@ SELECT (
     throw OfflineFilesException(problem: OfflineFilesProblem.damaged);
   });
 
+  /// Returns a link to download a file, with its size and digest.
   Future<OfflineFileDownload> createDownload(UuidValue fileId) async {
     final object = await _object(fileId);
     if (object == null) throw OfflineFilesException(problem: OfflineFilesProblem.notAvailable);

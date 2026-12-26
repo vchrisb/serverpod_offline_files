@@ -1,4 +1,4 @@
-include: package:lints/recommended.yaml
+include: package:serverpod_lints/public.yaml
 
 analyzer:
   exclude:
@@ -11,16 +11,11 @@ analyzer:
 
 formatter:
   page_width: 120
-  trailing_commas: preserve
 
 linter:
   rules:
-    unawaited_futures: true
-    avoid_print: true
-    prefer_single_quotes: true
     always_use_package_imports: true
     prefer_relative_imports: false
-    directives_ordering: true
     avoid_bool_literals_in_conditional_expressions: true
     no_literal_bool_comparisons: true
     noop_primitive_operations: true

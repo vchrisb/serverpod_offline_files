@@ -29,10 +29,13 @@ import 'package:serverpod_offline_sync_client/serverpod_offline_sync_client.dart
 extension OfflineFilesClientExtension on ServerpodClientShared {
   static final _clients = Expando<OfflineFilesClient>();
 
+  /// The offline files of this client, always the same instance.
   OfflineFilesClient get offlineFiles => _clients[this] ??= OfflineFilesClient(this);
 }
 
+/// Opens the stores of files and coordinates their transfers with row sync.
 class OfflineFilesClient {
+  /// Use `client.offlineFiles` instead, which keeps one instance per client.
   OfflineFilesClient(this._client);
 
   final ServerpodClientShared _client;
@@ -171,6 +174,8 @@ class OfflineFiles {
 
   final OfflineSyncDatabaseSession _session;
   final UuidValue _userId;
+
+  /// The space of the files. The account's own has the id of the user.
   final UuidValue space;
   OfflineSyncSpaceRole? _role;
   final bool _eagerDownloads;
@@ -215,8 +220,10 @@ class OfflineFiles {
   final StreamController<OfflineFilesStatus> _statusChanges = StreamController.broadcast();
   OfflineFilesStatus _status = const OfflineFilesStatus();
 
+  /// What is still to be transferred now.
   OfflineFilesStatus get status => _status;
 
+  /// Each change of [status], without the current one.
   Stream<OfflineFilesStatus> get statusChanges => _statusChanges.stream;
 
   bool get _isClosed => _closing.isCompleted;

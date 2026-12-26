@@ -50,6 +50,7 @@ class EndpointOfflineFiles extends _isc.EndpointRef {
     },
   );
 
+  /// Returns a link to download a file, with its size and digest.
   _ida.Future<_iswadqvh.OfflineFileDownload> createDownload(
     _isc.UuidValue fileId, {
     _isc.UuidValue? space,
