@@ -20,13 +20,14 @@ class OfflineFilesStatus {
   /// includes staged files, as nobody can tell whether their rows were committed.
   final int blockedUploads;
 
-  /// Confirmed files still waiting for eager download. Zero in on-demand mode.
+  /// Confirmed files still waiting for a download. In on-demand mode, only those that got lost here.
   final int downloads;
 
   /// Files that another device has not uploaded yet.
   final int elsewhere;
 
-  /// Files that were added here and got lost before the server had them.
+  /// Files that were added here and whose bytes are missing or wrong. If the server gets them from
+  /// another device, they are downloaded and not lost any more.
   final Set<UuidValue> lost;
 
   /// Why the server refuses an upload, if it does.

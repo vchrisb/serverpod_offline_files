@@ -112,6 +112,16 @@ class FileStore {
     }
   }
 
+  /// How long the file of [id] is, or null if it has disappeared.
+  Future<int?> length(UuidValue id) async {
+    try {
+      return await _file(id).length();
+    } on PathNotFoundException {
+      _stored.remove(id);
+      return null;
+    }
+  }
+
   /// To write a file into, which becomes the one of [id] with [keep].
   File newPart(UuidValue id) => _file(id, '.${_parts++}.part');
 

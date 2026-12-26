@@ -198,7 +198,7 @@ class OfflineFiles {
   /// The files that failed for a reason of their own, and when to try them again.
   final Map<UuidValue, _Failure> _failures = {};
 
-  /// Files whose bytes are here, but not the right ones.
+  /// Files whose bytes are not the right ones, or have disappeared. They count as missing until downloaded again.
   final Set<UuidValue> _broken = {};
 
   /// How often in a row the server could not be reached, and until when to leave it alone.
@@ -230,7 +230,7 @@ class OfflineFiles {
   bool get _isClosed => _closing.isCompleted;
 
   /// Whether [read] needs no connection.
-  bool isOnDevice(UuidValue id) => _store.has(id);
+  bool isOnDevice(UuidValue id) => _store.has(id) && !_broken.contains(id);
 
   /// Adds a file: its bytes at once, and its row in [transaction], along with what refers to it. If
   /// that is rolled back, the bytes are removed at the next start.
@@ -291,10 +291,13 @@ class OfflineFiles {
   Future<Uint8List> read(UuidValue id) async {
     _checkOpen();
     if (space != _userId) await _checkMembership();
-    final cached = await _store.read(id);
+    final cached = _broken.contains(id) ? null : await _store.read(id);
     if (_isClosed) throw FileNotAvailableException(id, 'closed');
     if (_role == null) throw OfflineFilesException(problem: OfflineFilesProblem.accessDenied);
-    if (cached != null) return cached;
+    if (cached != null) {
+      if (cached.length == (_rows[id]?.byteSize ?? cached.length)) return cached;
+      _broken.add(id);
+    }
     final request = _requests.putIfAbsent(id, Completer.new);
     _schedule();
     await request.future;
@@ -466,12 +469,14 @@ class OfflineFiles {
     );
   }
 
-  Iterable<UuidValue> get _downloads => !_eagerDownloads
-      ? const <UuidValue>[]
-      : _rows.values.where((row) => row.uploadedAt != null && !_store.has(row.id!)).map((row) => row.id!);
+  /// What to fetch without being asked. A file that got lost here is always fetched again.
+  Iterable<UuidValue> get _downloads => _rows.values
+      .where(
+        (row) => row.uploadedAt != null && !isOnDevice(row.id!) && (_eagerDownloads || _store.pending.contains(row.id)),
+      )
+      .map((row) => row.id!);
 
-  Iterable<UuidValue> get _lost =>
-      _store.pending.where((id) => _rows.containsKey(id) && (!_store.has(id) || _broken.contains(id)));
+  Iterable<UuidValue> get _lost => _store.pending.where((id) => _rows.containsKey(id) && !isOnDevice(id));
 
   Future<void> _run(UuidValue id, Future<void> Function(UuidValue id) transfer) async {
     try {
@@ -479,7 +484,7 @@ class OfflineFiles {
       _failures.remove(id);
       _disconnections = 0;
       _pausedUntil = null;
-      if (_store.has(id)) _requests.remove(id)?.complete();
+      if (isOnDevice(id)) _requests.remove(id)?.complete();
     } on _Closed {
       // Goes on at the next start.
     } on Object catch (error) {
@@ -527,7 +532,12 @@ class OfflineFiles {
       for (final id in ids) {
         if (_isClosed) return;
         if (confirmed.contains(id)) {
-          await _store.markConfirmed(id);
+          // Keeps the marker of a wrong copy until the right one is here.
+          if (await _isWrong(id)) {
+            _broken.add(id);
+          } else {
+            await _store.markConfirmed(id);
+          }
         } else if (unmarked.contains(id)) {
           await _store.markPending(id);
         }
@@ -539,6 +549,19 @@ class OfflineFiles {
       _recheckPending = true;
       _pause();
     }
+  }
+
+  /// Whether the copy of [id] is missing or not the file. Compares the digest only while it is pending, as
+  /// reading all files at each start would take long.
+  Future<bool> _isWrong(UuidValue id) async {
+    if (_broken.contains(id)) return true;
+    final row = _rows[id];
+    final length = await _store.length(id);
+    if (row == null) return false;
+    if (length != row.byteSize) return true;
+    if (!_store.pending.contains(id)) return false;
+    final bytes = await _store.read(id);
+    return bytes == null || await _digestOf(bytes) != row.sha256;
   }
 
   Future<void> _upload(UuidValue id) async {
@@ -571,6 +594,10 @@ class OfflineFiles {
         }
         rethrow;
       }
+    } else if (await _digestOf(bytes) != row.sha256) {
+      // The server has it from another device, and nobody has checked this copy.
+      _broken.add(id);
+      return;
     }
     if (_isClosed) return;
     await _store.markConfirmed(id);
@@ -604,6 +631,9 @@ class OfflineFiles {
       if (_isClosed) throw const _Closed();
       if (_role == null) return;
       await _store.keep(id, part);
+      _broken.remove(id);
+      // The server had it, so a copy that got lost here is no longer the only one.
+      await _store.markConfirmed(id);
     } finally {
       // Does not wait for a server that does not answer.
       unawaited(chunks.cancel().then((_) {}, onError: (_) {}));
@@ -634,7 +664,7 @@ class OfflineFiles {
       blockedUploads: _role.canWrite ? 0 : pending.length,
       downloads: _downloads.length,
       elsewhere: _rows.values
-          .where((row) => row.uploadedAt == null && !_store.has(row.id!) && !_store.pending.contains(row.id))
+          .where((row) => row.uploadedAt == null && !isOnDevice(row.id!) && !_store.pending.contains(row.id))
           .length,
       lost: _lost.toSet(),
       problem: uploads

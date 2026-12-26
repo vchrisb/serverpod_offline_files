@@ -103,7 +103,7 @@ the lock. The empty lock file can remain in the directory.
 | `.added` with a visible row or tombstone in the same space | Promote to `.pending`. A hidden row proves commitment but does not schedule an upload |
 | `.added` with no row, even when including hidden rows | Discard the staged copy and marker as an uncommitted add |
 | `.pending` without a visible row | Preserve the copy and marker even if access was revoked |
-| Stored bytes with a visible row | Ask `confirmed` about the ID. Clear pending state on confirmation, otherwise mark the copy pending |
+| Stored bytes with a visible row | Ask `confirmed` about the ID. On confirmation check the length, and the digest of a pending copy, then clear pending state or download a wrong or missing copy again. Otherwise mark the copy pending |
 
 Recovery and explicit `discard` check hidden rows before deleting staged bytes.
 If membership was revoked, cleanup waits until access returns.
@@ -152,10 +152,12 @@ same transfer. Only one object record counts toward quota.
 
 ## Download and read
 
-A local read returns cached bytes without hashing them again. If bytes are
-missing, concurrent reads of the same ID share one request. A direct read
+A local read returns cached bytes without hashing them again. It compares
+their length with the synced row. A copy known to be wrong counts as missing
+and is downloaded again. If bytes are missing, concurrent reads of the same ID share one request. A direct read
 can request a download before `uploadedAt` syncs. Eager downloads wait for
-that hint. With `eagerDownloads: false`, only explicit reads fetch bytes.
+that hint. With `eagerDownloads: false`, only explicit reads fetch bytes,
+apart from unconfirmed files whose local copy got lost.
 
 The client requests a temporary URL, requires HTTP 200 and hashes the stream
 while writing a temporary file. It uses the synced row's size and digest
@@ -215,9 +217,10 @@ Closing a store stops local work. An upload already sent may finish remotely.
 
 Read [`OfflineFilesStatus`](../../packages/serverpod_offline_files_client/lib/src/files/offline_files_status.dart)
 as a snapshot of local work. `isDone` requires zero `uploads`, `blockedUploads`
-and eager `downloads`, and an empty `lost` set. A pending source that is
-missing or known to be corrupt needs attention. After a revocation,
-`blockedUploads` includes staged files whose rows may not be committed. `problem` reports a refusal
+and automatic `downloads`, and an empty `lost` set. A pending source that is
+missing or known to be corrupt needs attention, unless the server gets the
+file from another device. After a revocation, `blockedUploads` includes staged
+files whose rows may not be committed. `problem` reports a refusal
 affecting an eligible upload. `elsewhere` counts rows awaiting bytes from
 another device and does not prevent `isDone`. An on-demand store can be
 done with an empty cache. Before clearing local data, account for unsynced

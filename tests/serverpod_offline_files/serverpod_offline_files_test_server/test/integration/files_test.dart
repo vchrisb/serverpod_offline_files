@@ -391,6 +391,36 @@ void main() {
     expect(await server().call(objectsOf, space), [id]);
   });
 
+  test('a pending copy that disappears before the server confirms it is fetched again', () async {
+    final space = await server().call(share, (account, await server().newAccount()));
+    await tablet.sync();
+    final lossy = TestTransport(tablet.device.client, space: space);
+    final confirmed = Completer<void>();
+    lossy.onConfirm = (confirm) async {
+      await confirm();
+      if (!confirmed.isCompleted) confirmed.complete();
+      throw const SocketException('The answer is lost');
+    };
+    final writer = await shared(tablet, space, transport: lossy);
+    final bytes = randomBytes();
+    final id = (await writer.add(bytes, contentType: 'image/webp')).id!;
+    await tablet.sync();
+    await confirmed.future;
+    await writer.close();
+    // Without write access, only the answer of the server decides about the copy.
+    await server().call(setWriteAccess, (space, account, false));
+    await tablet.device.sync();
+
+    final transport = TestTransport(tablet.device.client, space: space);
+    transport.onConfirmed = () => File('${tablet.directory.path}-shared/$id').delete();
+    final files = await shared(tablet, space, transport: transport);
+    expect(files.status.blockedUploads, 1);
+    await files.statusChanges.firstWhere((s) => s.isDone).timeout(const Duration(seconds: 10));
+    // On demand, and nobody has read it.
+    expect(files.isOnDevice(id), isTrue);
+    expect(await files.read(id), bytes);
+  });
+
   test('a revocation before the first upload attempt still counts the new file', () async {
     final space = await server().call(share, (account, await server().newAccount()));
     await tablet.sync();
@@ -756,6 +786,35 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(changes, isEmpty);
       expect(transport.count('createUpload'), 1);
+    });
+
+    for (final (name, length) in [('shorter', 100), ('changed', 20 * 1024)]) {
+      test('whose copy is $name is replaced once another device has restored it', () async {
+        final bytes = randomBytes();
+        final id = (await tablet.add(bytes)).id!;
+        await tablet.finish();
+        await phone.finish();
+        await server().call(forget, (account, id));
+        await tablet.restart(meanwhile: () => tablet.fileOf(id).writeAsBytes(randomBytes(length)));
+        await tablet.until((status) => status.lost.contains(id));
+        expect(tablet.files.isOnDevice(id), isFalse);
+        await phone.restart();
+        await phone.until((status) => status.uploads == 1);
+        await phone.until((status) => status.isDone);
+        await tablet.sync();
+        await tablet.until((status) => status.isDone);
+        expect(await tablet.files.read(id), bytes);
+        await tablet.restart();
+        expect(await tablet.files.read(id), bytes);
+      });
+    }
+
+    test('that was confirmed is fetched again if the copy got shorter', () async {
+      final bytes = randomBytes();
+      final id = (await tablet.add(bytes)).id!;
+      await tablet.finish();
+      await tablet.restart(meanwhile: () => tablet.fileOf(id).writeAsBytes(randomBytes(100)));
+      expect(await tablet.files.read(id), bytes);
     });
 
     test('whose bytes got lost is reported', () async {
