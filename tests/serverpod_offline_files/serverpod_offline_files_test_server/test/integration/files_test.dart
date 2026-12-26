@@ -907,6 +907,20 @@ void main() {
       expect(await tablet.files.read(id), bytes);
     });
 
+    test('is made again even if its marker cannot be written', () async {
+      final id = (await tablet.add(randomBytes())).id!;
+      await tablet.finish();
+      await server().call(forget, (account, id));
+      void allow(String mode) => expect(Process.runSync('chmod', [mode, tablet.directory.path]).exitCode, 0);
+      addTearDown(() => allow('700'));
+      // As on a full device.
+      await tablet.restart(meanwhile: () async => allow('500'));
+      await tablet.until((status) => status.uploads == 1);
+      await tablet.until((status) => status.isDone);
+      expect(await server().call(objectsOf, account), [id]);
+      expect(tablet.fileOf(id, '.pending').existsSync(), isFalse);
+    });
+
     test('whose bytes got lost is reported', () async {
       tablet.transport.isOffline = true;
       final gone = await tablet.add(randomBytes());

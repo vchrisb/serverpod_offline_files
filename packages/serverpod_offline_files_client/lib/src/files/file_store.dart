@@ -138,7 +138,11 @@ class FileStore {
       await _file(id, '.added').rename(_file(id, '.pending').path);
       _added.remove(id);
     } else {
-      await _file(id, '.pending').create();
+      try {
+        await _file(id, '.pending').create();
+      } on FileSystemException {
+        // As on a full device. It is noted until the end, and the check at the next start finds it again.
+      }
     }
     _pending.add(id);
   });
@@ -146,7 +150,11 @@ class FileStore {
   /// Notes that the server has the file of [id].
   Future<void> markConfirmed(UuidValue id) => _mark(() async {
     if (!_pending.contains(id)) return;
-    await _file(id, '.pending').delete();
+    try {
+      await _file(id, '.pending').delete();
+    } on PathNotFoundException {
+      // It could not be created.
+    }
     _pending.remove(id);
   });
 
