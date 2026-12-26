@@ -205,6 +205,8 @@ Future<Future<Sample> Function()> _readFromFullStore(Bench bench) async {
     for (var i = 0; i < bench.load.newFiles; i++)
       (await device.files.add(bench.large, contentType: 'application/octet-stream')).id!,
   ];
+  // Without it, the store may not have noticed the last file yet, and seem to be done.
+  await device.files.wake();
   await device.until((status) => status.isDone);
   return () => device.measured(() async {
     for (final id in added) {
