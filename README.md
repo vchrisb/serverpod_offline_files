@@ -17,7 +17,7 @@ This is a community module, not part of Serverpod. It is an alpha for Serverpod
 ## Install
 
 The packages are not on pub.dev. Depend on them through Git, both at the same
-commit, the server's in the server and the client's in the generated client and
+release, the server's in the server and the client's in the generated client and
 the app:
 
 ```yaml
@@ -26,7 +26,7 @@ dependencies:
     git:
       url: https://github.com/vchrisb/serverpod_offline_files.git
       path: packages/serverpod_offline_files_server
-      ref: <commit>
+      ref: v0.1.0
 ```
 
 Then follow the setup of the [server](packages/serverpod_offline_files_server/README.md#setup)
