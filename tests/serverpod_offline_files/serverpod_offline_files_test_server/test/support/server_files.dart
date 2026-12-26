@@ -1,6 +1,7 @@
 /// What a test does with the files on the server, through `TestServer.call`.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:serverpod/serverpod.dart';
@@ -94,6 +95,19 @@ Future<void> maintainInterrupted(Session session, (UuidValue, UuidValue, {bool d
   } finally {
     storages[original.storageId] = original;
   }
+}
+
+/// Lets another writer hold the space for [Duration], and returns once it does.
+Future<void> holdSpace(Session session, (UuidValue, Duration) hold) async {
+  final (space, duration) = hold;
+  final writer = await session.serverpod.createSession(enableLogging: false);
+  final isHeld = Completer<void>();
+  final writing = writer.db.transactionForUser(space, (tx) {
+    isHeld.complete();
+    return Future<void>.delayed(duration);
+  }, spaceId: space);
+  unawaited(writing.whenComplete(writer.close));
+  await isHeld.future;
 }
 
 /// Tries to delete the space while the maintenance, or else a request that the test makes meanwhile,

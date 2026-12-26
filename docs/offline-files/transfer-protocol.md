@@ -270,10 +270,10 @@ For a **deleted space**, stop new writes and coordinate with running jobs. If th
 space is personal, also stop row sync for its user, which creates a missing space.
 The calls and jobs of this module never do. They lock the space while they change
 it, so a deletion waits for them. That takes a second database connection, so the
-module runs at most `(maxConnectionCount - 1) ~/ 2` such changes at once. With
-fewer than 3 connections it only checks the space before. A deletion that waits in
-a transaction which also wrote in the space can hold up a call or job for a
-minute, which then fails and can be retried.
+module runs at most `(maxConnectionCount - 1) ~/ 2` such changes at once, and one
+per space. With fewer than 3 connections it only checks the space before. A
+deletion that waits in a transaction which also wrote in the space can hold up a
+call or job for a minute, which then fails and can be retried.
 [`deleteOfflineFiles(session, space)`](../../packages/serverpod_offline_files_server/lib/src/business/offline_files_deletion.dart)
 rejects a space that still exists. It deletes stored bytes and retains
 records for recent confirmations until `verifiedAt + linkDuration` and for

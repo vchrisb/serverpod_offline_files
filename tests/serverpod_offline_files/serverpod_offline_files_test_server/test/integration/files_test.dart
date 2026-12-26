@@ -1279,6 +1279,26 @@ void main() {
       expect(await server().call(unreferencedOf, account), {attachment.fileId});
     });
 
+    test('requests that wait for a busy space do not hold up other spaces', () async {
+      final other = await open(await server().newAccount());
+      final requests = <Future<OfflineFileUpload> Function()>[];
+      for (final device in [tablet, other]) {
+        device.transport.isOffline = true;
+        final id = (await device.add(randomBytes())).id!;
+        await device.device.sync();
+        final transport = ServerpodOfflineFilesTransport(device.device.client);
+        requests.add(() => transport.createUpload(id));
+      }
+      await server().call(holdSpace, (account, const Duration(seconds: 3)));
+      var finished = 0;
+      // More than can work at once.
+      final waiting = [for (var i = 0; i < 10; i++) requests.first().whenComplete(() => finished++)];
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await requests.last();
+      expect(finished, 0);
+      await Future.wait(waiting);
+    });
+
     test('the space cannot be deleted while a request works in it', () async {
       final transport = ServerpodOfflineFilesTransport(tablet.device.client);
       tablet.transport.isOffline = true;
