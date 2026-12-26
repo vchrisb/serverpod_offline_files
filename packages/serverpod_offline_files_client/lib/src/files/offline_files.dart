@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -126,6 +127,7 @@ class OfflineFilesClient {
             .listen(files._onRole);
       }
       files._stores.add(files);
+      files._sortAll();
       files._schedule();
       return files;
     } catch (_) {
@@ -188,6 +190,21 @@ class OfflineFiles {
 
   /// By id.
   Map<UuidValue, OfflineFile> _rows = {};
+
+  /// Unconfirmed copies, including those waiting for write access.
+  ///
+  /// This and the next three follow from the rows, the files and the role. [_sort] keeps them up to date,
+  /// as looking at all files after each transfer would take long.
+  final Set<UuidValue> _uploads = {};
+
+  /// What to fetch without being asked, the newest first.
+  final Set<UuidValue> _downloads = SplayTreeSet((a, b) => b.uuid.compareTo(a.uuid));
+
+  /// Files that another device has not uploaded yet.
+  final Set<UuidValue> _elsewhere = {};
+
+  /// Files that only this device had, and whose bytes are missing or wrong.
+  final Set<UuidValue> _lost = {};
 
   /// The transfers that run.
   final Map<UuidValue, Future<void>> _running = {};
@@ -253,6 +270,7 @@ class OfflineFiles {
     final digest = await _digestOf(bytes);
     _checkOpen();
     await _track(_store.add(id, bytes));
+    _sort(id);
     return OfflineFile(id: id, contentType: contentType, byteSize: bytes.length, sha256: digest);
   }
 
@@ -286,6 +304,7 @@ class OfflineFiles {
       if (!await _wasInserted(_session, _userId, space, id!)) {
         _checkOpen();
         await _track(_store.discard(id));
+        _sort(id);
       }
     }
   }
@@ -302,6 +321,7 @@ class OfflineFiles {
       if (cached.length == (_rows[id]?.byteSize ?? cached.length)) return cached;
       _broken.add(id);
     }
+    _sort(id);
     final request = _requests.putIfAbsent(id, Completer.new);
     _schedule();
     await request.future;
@@ -317,6 +337,7 @@ class OfflineFiles {
   void _onRole(OfflineSyncSpaceRole? role) {
     if (_isClosed || role == _role) return;
     _role = role;
+    _sortAll();
     _retry();
     if (role != null) return;
     for (final request in _requests.values) {
@@ -408,6 +429,7 @@ class OfflineFiles {
       if (row.uploadedAt != null && _rows[row.id!]?.uploadedAt == null) _failures.remove(row.id);
     }
     _rows = {for (final row in rows) row.id!: row};
+    _sortAll();
     _schedule();
   }
 
@@ -427,6 +449,7 @@ class OfflineFiles {
       if (id == null || transfer == null) break;
       _running[id] = _run(id, transfer).whenComplete(() {
         _running.remove(id);
+        _sort(id);
         _schedule();
       });
     }
@@ -445,7 +468,7 @@ class OfflineFiles {
     bool isDue(UuidValue id) => isFree(id) && !(_failures[id]?.retryAt?.isAfter(now) ?? false);
     if (_role.canWrite) {
       UuidValue? next;
-      for (final id in _pendingUploads) {
+      for (final id in _uploads) {
         if (isDue(id) && (next == null || _attempts(id) < _attempts(next))) next = id;
         if (next != null && _attempts(next) == 0) break;
       }
@@ -454,9 +477,8 @@ class OfflineFiles {
     if (_fullUntil?.isAfter(now) ?? false) return null;
     UuidValue? next;
     for (final id in _downloads) {
-      if (!isDue(id)) continue;
-      final order = next == null ? -1 : _attempts(id).compareTo(_attempts(next));
-      if (order < 0 || order == 0 && id.uuid.compareTo(next!.uuid) > 0) next = id;
+      if (isDue(id) && (next == null || _attempts(id) < _attempts(next))) next = id;
+      if (next != null && _attempts(next) == 0) break;
     }
     return next == null ? null : (next, _download);
   }
@@ -464,25 +486,32 @@ class OfflineFiles {
   /// How often the transfer of a file failed in a row, for whatever reason.
   int _attempts(UuidValue id) => _failures[id]?.attempts ?? 0;
 
-  /// Unconfirmed copies, including those waiting for write access.
-  Iterable<UuidValue> get _pendingUploads {
+  /// Notes again what is to be done with [id]. Call it after each change of its bytes or markers, except
+  /// during its transfer.
+  void _sort(UuidValue id) {
+    final row = _rows[id];
+    final isHere = isOnDevice(id);
+    final isPending = _store.pending.contains(id);
+    void put(Set<UuidValue> files, {required bool belongs}) => belongs ? files.add(id) : files.remove(id);
     // When membership is revoked sync hides the rows. The pending markers
     // still identify committed bytes that must survive until a re-grant. Of those
     // only added, nobody can tell any more whether their rows were committed.
-    final ids = _role == null ? {..._store.pending, ..._store.added} : _rows.keys;
-    return ids.where(
-      (id) => (_store.pending.contains(id) || _store.isAdded(id)) && _store.has(id) && !_broken.contains(id),
-    );
+    put(_uploads, belongs: isHere && (isPending || _store.isAdded(id)) && (row != null || _role == null));
+    // A file that got lost here is always fetched again.
+    put(_downloads, belongs: row?.uploadedAt != null && !isHere && (_eagerDownloads || isPending));
+    put(_elsewhere, belongs: row != null && row.uploadedAt == null && !isHere && !isPending);
+    put(_lost, belongs: row != null && !isHere && isPending);
   }
 
-  /// What to fetch without being asked. A file that got lost here is always fetched again.
-  Iterable<UuidValue> get _downloads => _rows.values
-      .where(
-        (row) => row.uploadedAt != null && !isOnDevice(row.id!) && (_eagerDownloads || _store.pending.contains(row.id)),
-      )
-      .map((row) => row.id!);
-
-  Iterable<UuidValue> get _lost => _store.pending.where((id) => _rows.containsKey(id) && !isOnDevice(id));
+  /// The same for all files, after the rows or the role have changed.
+  void _sortAll() {
+    for (final files in [_uploads, _downloads, _elsewhere, _lost]) {
+      files.clear();
+    }
+    _rows.keys.forEach(_sort);
+    _store.pending.forEach(_sort);
+    _store.added.forEach(_sort);
+  }
 
   Future<void> _run(UuidValue id, Future<void> Function(UuidValue id) transfer) async {
     try {
@@ -567,6 +596,7 @@ class OfflineFiles {
         } else if (unmarked.contains(id)) {
           await _store.markPending(id);
         }
+        _sort(id);
       }
       _isReconciled = true;
     } on _Closed {
@@ -685,22 +715,21 @@ class OfflineFiles {
   }
 
   void _updateStatus() {
-    final pending = _pendingUploads.toSet();
-    final uploads = _role.canWrite ? pending : const <UuidValue>{};
+    final canWrite = _role.canWrite;
     final status = OfflineFilesStatus(
-      uploads: uploads.length,
-      blockedUploads: _role.canWrite ? 0 : pending.length,
+      uploads: canWrite ? _uploads.length : 0,
+      blockedUploads: canWrite ? 0 : _uploads.length,
       downloads: _downloads.length,
-      elsewhere: _rows.values
-          .where((row) => row.uploadedAt == null && !isOnDevice(row.id!) && !_store.pending.contains(row.id))
-          .length,
-      lost: _lost.toSet(),
-      problem: uploads
-          .map((id) => _failures[id]?.error)
-          .whereType<OfflineFilesException>()
-          .map((error) => error.problem)
-          .where(_isRefusal)
-          .firstOrNull,
+      elsewhere: _elsewhere.length,
+      lost: {..._lost},
+      problem: [
+        if (canWrite)
+          for (final MapEntry(key: id, value: failure) in _failures.entries)
+            if (failure.error case OfflineFilesException(
+              :final problem,
+            ) when _uploads.contains(id) && _isRefusal(problem))
+              problem,
+      ].firstOrNull,
     );
     if (status == _status) return;
     _status = status;

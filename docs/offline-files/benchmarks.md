@@ -58,8 +58,8 @@ Medians on an Apple M6 with 12 processors, macOS and Dart 3.14.4, in December 20
 | read from a full store | Reading 20 large files from the device | 22 ms |
 | open a full store | `open` | 9 ms |
 | wake a full store | 20 calls of `wake`, as after row sync | 105 ms |
-| send many files, device only | Scheduling and storing 2000 uploads, with a transport that answers at once | 425 ms |
-| receive many files, device only | The same for 2000 downloads | 429 ms |
+| send many files, device only | Scheduling and storing 2000 uploads, with a transport that answers at once | 259 ms |
+| receive many files, device only | The same for 2000 downloads | 184 ms |
 | send small files | 200 uploads until confirmed | 2.1 s |
 | send large files | 10 uploads until confirmed | 1.9 s |
 | receive small files | 200 downloads | 0.7 s |
