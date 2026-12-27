@@ -21,4 +21,6 @@ Keep the module ready to contribute to Serverpod.
   project and the demo in `examples/offline_files/`, and commit the migrations. Call it out: consuming
   servers need a migration of their own.
 * A change to a table with `database: sync` locks out every app that is not updated. Collect them.
-* A change that makes a doc wrong fixes the doc in the same change.
+* A change that makes a doc wrong fixes the doc in the same change. The skills in `packages/*/skills/` are docs too.
+  Their directory names must start with the package name, or the `skills` CLI skips them. They are installed without
+  this repository, so link to nothing outside the skill.

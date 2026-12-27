@@ -32,6 +32,14 @@ dependencies:
 Then follow the setup of the [server](packages/serverpod_offline_files_server/README.md#setup)
 and the [client](packages/serverpod_offline_files_client/README.md#open-a-store).
 
+### Agent skills
+
+Both packages ship [skills](https://pub.dev/packages/skills) that teach a coding agent to use them. In your project, run
+`dart run skills@ get`. They build on `serverpod-offline-sync`, which comes with Serverpod.
+
+* [Client](packages/serverpod_offline_files_client/skills/serverpod-offline-files-client-usage/SKILL.md)
+* [Server](packages/serverpod_offline_files_server/skills/serverpod-offline-files-server-usage/SKILL.md)
+
 ## Docs
 
 * [Product overview](docs/offline-files/overview.md) follows an attachment from one device to another.
