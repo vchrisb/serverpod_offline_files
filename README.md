@@ -6,7 +6,7 @@ metadata, and the bytes travel separately through private
 [Serverpod](https://serverpod.dev) storage.
 
 This is a community module, not part of Serverpod. It is an alpha for Serverpod
-4.2.0, and breaking changes are to be expected.
+4.2, and breaking changes are to be expected.
 
 | | |
 | --- | --- |
