@@ -316,6 +316,22 @@ void main() {
     expect((await transport.createUpload(file.id!)).description, isNotNull);
   });
 
+  test('a storage that cannot prevent overwrites gets no upload link', () async {
+    tablet.transport.isOffline = true;
+    final file = await tablet.add(randomBytes());
+    await tablet.device.sync();
+    final original = await server().call(useMultipartStorage, null);
+    final transport = ServerpodOfflineFilesTransport(tablet.device.client);
+    addTearDown(transport.close);
+    try {
+      // The error of the storage, which the server does not translate.
+      await expectLater(transport.createUpload(file.id!), throwsA(isA<ServerpodClientInternalServerError>()));
+    } finally {
+      await server().call(restoreConfig, original);
+    }
+    expect((await transport.createUpload(file.id!)).description, isNotNull);
+  });
+
   test('zero concurrency is rejected before opening a store', () async {
     await expectLater(
       tablet.device.client.offlineFiles.open(

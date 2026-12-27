@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:serverpod/serverpod.dart';
+import 'package:serverpod_cloud_storage_s3_compat/serverpod_cloud_storage_s3_compat.dart';
 import 'package:serverpod_offline_files_server/serverpod_offline_files_server.dart';
 import 'package:serverpod_offline_sync_server/serverpod_offline_sync_server.dart' hide Protocol;
 
@@ -254,6 +255,25 @@ Future<OfflineFilesConfig> useMinimalMargin(Session session, void _) async {
       reservationDuration: original.linkDuration + const Duration(microseconds: 1),
     ),
   );
+  return original;
+}
+
+/// Uses an S3 storage that cannot prevent overwrites. It signs links without a connection.
+Future<OfflineFilesConfig> useMultipartStorage(Session session, void _) async {
+  final pod = session.serverpod;
+  final original = pod.offlineFilesConfig;
+  const storageId = 'multipart';
+  pod.storage[storageId] = S3CompatCloudStorage(
+    storageId: storageId,
+    accessKey: 'localtest',
+    secretKey: 'localtestonly',
+    bucket: 'offline-files',
+    region: 'us-east-1',
+    public: false,
+    endpoints: CustomEndpointConfig(baseUri: Uri.parse('http://127.0.0.1/')),
+    uploadStrategy: MultipartPostUploadStrategy(),
+  );
+  pod.configureOfflineFiles(const OfflineFilesConfig(storageId: storageId));
   return original;
 }
 

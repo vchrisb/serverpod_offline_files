@@ -127,7 +127,8 @@ uses `transactionForUser` to serialize quota decisions in a space and
    limit. Upsert the reservation by ID pair, so a retry counts once. The
    default reservation lasts one hour. It must outlast the upload link.
 3. **Transfer.** After commit, issue a fresh description with exact content
-   length, matching maximum size and `preventOverwrite: true`. Upload and
+   length, matching maximum size and `preventOverwrite: true`. If the storage
+   does not support that, its error ends the call and no link is issued. Upload and
    download links default to ten minutes. If signing took too long for the
    full link lifetime to fit in the reservation, return `notReserved`
    without handing out the link. Use the latest description.

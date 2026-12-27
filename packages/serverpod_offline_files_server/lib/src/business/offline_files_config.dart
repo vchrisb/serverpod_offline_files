@@ -29,7 +29,8 @@ class OfflineFilesConfig {
   /// How long a link for an upload or a download works.
   final Duration linkDuration;
 
-  /// A storage of Serverpod that is not public.
+  /// A storage of Serverpod that is not public. It must support [UploadOptions.preventOverwrite], for
+  /// S3 with `PresignedPutUploadStrategy`. Otherwise uploads fail.
   final String storageId;
 
   /// Without it, no file is ever marked as unreferenced.

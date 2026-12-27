@@ -26,6 +26,16 @@ a sync table changes the schema used by every device.
 
 Use UUID user identifiers and private storage that supports direct uploads,
 overwrite prevention, verification and temporary download links. The default storage ID is `private`.
+
+**The storage must support `preventOverwrite` for direct uploads.** Otherwise a
+link that is still valid could replace a file after it was verified. For S3, use
+`S3CompatCloudStorage` with `PresignedPutUploadStrategy`. The multipart POST of
+`S3CloudStorage` does not support it. With such a storage every upload fails with
+the storage's error in the server log, and the files stay pending on the devices.
+The module never retries without the protection. It cannot detect a storage or
+service that ignores the option, so check yours against
+[Compatibility](../../docs/offline-files/compatibility.md#private-storage).
+
 To override the default limits, configure the instance before startup.
 
 ```dart

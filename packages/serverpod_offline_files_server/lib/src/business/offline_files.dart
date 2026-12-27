@@ -92,6 +92,7 @@ class OfflineFiles {
         expirationDuration: _config.linkDuration,
         maxFileSize: reservation.byteSize,
         contentLength: reservation.byteSize,
+        // Never retry without it if the storage refuses: the link could replace a verified file.
         preventOverwrite: true,
       ),
     );
